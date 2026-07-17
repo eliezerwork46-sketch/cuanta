@@ -19,6 +19,7 @@
       people: [],
       accounts: [],
       transactions: [],
+      scheduledTransactions: [],
       demoDataRemoved: true
     };
   }
@@ -27,6 +28,7 @@
     try { return JSON.parse(localStorage.getItem(storageKey)) || seed(); } catch (error) { return seed(); }
   }
   var state = load();
+  state.scheduledTransactions = state.scheduledTransactions || [];
   function removeOldDemoData() {
     if (state.demoDataRemoved) { return; }
     var oldEnvironments = { casa: true, negocio: true };
@@ -49,7 +51,35 @@
   function selectedPerson() { return state.people.find(function (item) { return item.id === state.selectedPerson; }); }
   function selectedAccount() { return state.accounts.find(function (item) { return item.id === state.selectedAccount; }); }
   function personAccounts(personId) { return state.accounts.filter(function (item) { return item.personId === personId; }); }
+  function scheduledOccurrences(schedule) {
+    var occurrences = [];
+    var occurrence = new Date(schedule.date + 'T12:00:00');
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var horizon = new Date(today);
+    horizon.setDate(horizon.getDate() + 30);
+    var safety = 0;
+    while (occurrence <= horizon && safety < 60) {
+      if (occurrence >= today) { occurrences.push(new Date(occurrence)); }
+      if (schedule.recurrence === 'weekly') { occurrence.setDate(occurrence.getDate() + 7); }
+      else if (schedule.recurrence === 'monthly') { occurrence.setMonth(occurrence.getMonth() + 1); }
+      else { break; }
+      safety += 1;
+    }
+    return occurrences;
+  }
+  function refreshProjections() {
+    state.accounts.forEach(function (account) { account.future = account.current; });
+    state.scheduledTransactions.filter(function (schedule) { return schedule.active !== false; }).forEach(function (schedule) {
+      var account = state.accounts.find(function (item) { return item.id === schedule.accountId; });
+      if (!account) { return; }
+      var occurrences = scheduledOccurrences(schedule);
+      var impact = (Number(schedule.amount) || 0) * occurrences.length;
+      account.future += schedule.type === 'income' ? impact : -impact;
+    });
+  }
   function refreshEnvironmentStats() {
+    refreshProjections();
     state.environments.forEach(function (environment) {
       var accounts = state.accounts.filter(function (account) { return account.environmentId === environment.id; });
       environment.people = state.people.filter(function (person) { return person.environmentId === environment.id; }).length;
@@ -191,12 +221,19 @@
     if (!account) { view = 'accounts'; render(); return; }
     var entries = state.transactions.filter(function (item) { return item.accountId === account.id; });
     var rows = entries.map(transactionRow).join('');
-    app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="accounts">Ambientes / ' + selectedEnvironment().name + ' / ' + selectedPerson().name + ' / ' + account.nickname + '</button></p><div class="heading-row"><div><h1>Movimientos</h1><p class="lead">' + account.nickname + ' · ' + money(account.current) + ' actuales</p></div><button class="action" type="button" data-action="add-transaction">+ Agregar movimiento</button></div><div class="transactions-toolbar"><h2>Transacciones recientes</h2><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option>Este mes</option><option>Ultimos 30 dias</option><option>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all">Todo</option><option value="income">Ingresos</option><option value="expense">Egresos</option><option value="transfer">Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + (rows || '<p class="subtle" style="padding:18px">Aun no hay movimientos en esta cuenta.</p>') + '</section></section>' + closeApp();
+    var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id && item.active !== false; });
+    var scheduleRows = schedules.map(scheduledRow).join('');
+    app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="accounts">Ambientes / ' + selectedEnvironment().name + ' / ' + selectedPerson().name + ' / ' + account.nickname + '</button></p><div class="heading-row"><div><h1>Movimientos</h1><p class="lead">' + account.nickname + ' · ' + money(account.current) + ' actuales · Proyeccion ' + money(account.future) + '</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-scheduled">+ Programar movimiento</button><button class="action" type="button" data-action="add-transaction">+ Agregar movimiento</button></div></div><section class="scheduled-section"><div class="scheduled-heading"><h2>Proximos movimientos</h2><span class="subtle">Proyeccion de 30 dias</span></div><div class="scheduled-list">' + (scheduleRows || '<p class="subtle" style="padding:18px">No hay movimientos programados.</p>') + '</div></section><div class="transactions-toolbar"><h2>Transacciones recientes</h2><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option>Este mes</option><option>Ultimos 30 dias</option><option>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all">Todo</option><option value="income">Ingresos</option><option value="expense">Egresos</option><option value="transfer">Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + (rows || '<p class="subtle" style="padding:18px">Aun no hay movimientos en esta cuenta.</p>') + '</section></section>' + closeApp();
   }
 
   function transactionRow(item) {
     var symbol = item.type === 'income' ? '+' : item.type === 'expense' ? '-' : '>';
     return '<article class="transaction-row" data-kind="' + item.type + '"><span class="transaction-icon ' + item.type + '">' + symbol + '</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + item.payment + '</p></div><span class="date">' + item.date + '</span><span class="amount ' + item.type + '">' + (item.type === 'transfer' ? '' : symbol + ' ') + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-transaction="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + item.id + '" aria-label="Eliminar movimiento">×</button></article>';
+  }
+  function scheduledRow(item) {
+    var recurrence = item.recurrence === 'weekly' ? 'Cada semana' : item.recurrence === 'monthly' ? 'Cada mes' : 'Una vez';
+    var symbol = item.type === 'income' ? '+' : '-';
+    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + item.date + ' · ' + recurrence + '</p></div><span class="amount ' + item.type + '">' + symbol + ' ' + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-schedule="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + item.id + '" aria-label="Eliminar movimiento programado">×</button></article>';
   }
 
   function modal(title, body, onReady) {
@@ -229,12 +266,12 @@
     var source = state.accounts.find(function (account) { return account.id === transaction.accountId; });
     var amount = (Number(transaction.amount) || 0) * direction;
     if (source) {
-      if (transaction.type === 'income') { source.current += amount; source.future += amount; }
-      if (transaction.type === 'expense' || transaction.type === 'transfer') { source.current -= amount; source.future -= amount; }
+      if (transaction.type === 'income') { source.current += amount; }
+      if (transaction.type === 'expense' || transaction.type === 'transfer') { source.current -= amount; }
     }
     if (transaction.type === 'transfer' && transaction.destinationId) {
       var destination = state.accounts.find(function (account) { return account.id === transaction.destinationId; });
-      if (destination) { destination.current += amount; destination.future += amount; }
+      if (destination) { destination.current += amount; }
     }
   }
   function deleteEnvironment(environmentId) {
@@ -243,6 +280,7 @@
     state.people = state.people.filter(function (person) { return person.environmentId !== environmentId; });
     state.accounts = state.accounts.filter(function (account) { return account.environmentId !== environmentId; });
     state.transactions = state.transactions.filter(function (transaction) { return accountIds.indexOf(transaction.accountId) === -1; });
+    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return accountIds.indexOf(schedule.accountId) === -1; });
     state.selectedEnvironment = state.environments.length ? state.environments[0].id : '';
     var nextPerson = state.people.find(function (person) { return person.environmentId === state.selectedEnvironment; });
     state.selectedPerson = nextPerson ? nextPerson.id : '';
@@ -256,6 +294,7 @@
     state.people = state.people.filter(function (item) { return item.id !== personId; });
     state.accounts = state.accounts.filter(function (account) { return account.personId !== personId; });
     state.transactions = state.transactions.filter(function (transaction) { return accountIds.indexOf(transaction.accountId) === -1; });
+    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return accountIds.indexOf(schedule.accountId) === -1; });
     if (state.selectedPerson === personId) { var next = state.people.find(function (item) { return item.environmentId === person.environmentId; }); state.selectedPerson = next ? next.id : ''; }
     state.selectedAccount = state.accounts.find(function (account) { return account.personId === state.selectedPerson; }) ? state.accounts.find(function (account) { return account.personId === state.selectedPerson; }).id : '';
     refreshEnvironmentStats(); save(); renderPeople();
@@ -263,6 +302,7 @@
   function deleteAccount(accountId) {
     state.accounts = state.accounts.filter(function (account) { return account.id !== accountId; });
     state.transactions = state.transactions.filter(function (transaction) { return transaction.accountId !== accountId; });
+    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return schedule.accountId !== accountId; });
     state.selectedAccount = state.accounts.find(function (account) { return account.personId === state.selectedPerson; }) ? state.accounts.find(function (account) { return account.personId === state.selectedPerson; }).id : '';
     refreshEnvironmentStats(); save(); renderAccounts();
   }
@@ -354,12 +394,33 @@
     });
   }
 
+  function openScheduledModal(existing) {
+    var editing = Boolean(existing);
+    var item = existing || { category: 'Facturas', subcategory: '', type: 'expense', amount: '', date: todayInputValue(), recurrence: 'none', payment: 'Debito', beneficiary: '', description: '', active: true };
+    var categories = ['Alimentacion', 'Facturas', 'Trabajo', 'Movilidad', 'Otros'];
+    if (categories.indexOf(item.category) === -1) { categories.push(item.category); }
+    modal(editing ? 'Editar movimiento programado' : 'Programar movimiento', '<div class="fields"><div class="field"><label for="schedule-category">Categoria</label><select id="schedule-category">' + optionList(categories, item.category) + '</select></div><div class="field"><label for="schedule-subcategory">Subcategoria</label><input id="schedule-subcategory" required value="' + escapeValue(item.subcategory) + '" placeholder="Ej. Electricidad"></div><div class="field"><label for="schedule-type">Tipo</label><select id="schedule-type"><option value="expense"' + (item.type === 'expense' ? ' selected' : '') + '>Egreso</option><option value="income"' + (item.type === 'income' ? ' selected' : '') + '>Ingreso</option></select></div><div class="field"><label for="schedule-amount">Monto</label><input id="schedule-amount" min="1" required type="number" value="' + escapeValue(item.amount) + '" placeholder="0"></div><div class="field"><label for="schedule-date">Primera fecha</label><input id="schedule-date" required type="date" value="' + escapeValue(item.date || todayInputValue()) + '"></div><div class="field"><label for="schedule-recurrence">Repetir</label><select id="schedule-recurrence"><option value="none"' + (item.recurrence === 'none' ? ' selected' : '') + '>Una vez</option><option value="weekly"' + (item.recurrence === 'weekly' ? ' selected' : '') + '>Cada semana</option><option value="monthly"' + (item.recurrence === 'monthly' ? ' selected' : '') + '>Cada mes</option></select></div><div class="field full"><label for="schedule-payment">Tipo de pago</label><select id="schedule-payment">' + optionList(['Debito', 'Credito', 'Efectivo', 'Pix'], item.payment) + '</select></div><div class="field full"><label for="schedule-beneficiary">Beneficiario (opcional)</label><input id="schedule-beneficiary" value="' + escapeValue(item.beneficiary) + '" placeholder="Persona o entidad"></div><div class="field full"><label for="schedule-description">Descripcion (opcional)</label><textarea id="schedule-description" placeholder="Nota adicional">' + escapeValue(item.description) + '</textarea></div></div>', function (form) {
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var schedule = existing || { id: id('schedule'), accountId: selectedAccount().id, active: true, createdAt: Date.now() };
+        schedule.category = form.querySelector('#schedule-category').value; schedule.subcategory = form.querySelector('#schedule-subcategory').value; schedule.type = form.querySelector('#schedule-type').value; schedule.amount = Number(form.querySelector('#schedule-amount').value); schedule.date = form.querySelector('#schedule-date').value; schedule.recurrence = form.querySelector('#schedule-recurrence').value; schedule.payment = form.querySelector('#schedule-payment').value; schedule.beneficiary = form.querySelector('#schedule-beneficiary').value; schedule.description = form.querySelector('#schedule-description').value;
+        if (!existing) { state.scheduledTransactions.push(schedule); }
+        refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
+      });
+    });
+  }
+  function deleteScheduled(scheduleId) {
+    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return schedule.id !== scheduleId; });
+    refreshEnvironmentStats(); save(); renderTransactions();
+  }
+
   function applyTheme() {
     var theme = localStorage.getItem(themeKey) || 'light';
     document.body.classList.toggle('dark', theme === 'dark');
   }
   function render() {
     applyTheme();
+    if (view !== 'login') { refreshEnvironmentStats(); }
     if (view === 'login') { renderLogin(); return; }
     if (view === 'environments') { renderEnvironments(); return; }
     if (view === 'people') { renderPeople(); return; }
@@ -368,7 +429,7 @@
   }
 
   document.addEventListener('click', function (event) {
-    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-theme]');
+    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-theme]');
     if (!target) { return; }
     if (target.dataset.theme) { localStorage.setItem(themeKey, target.dataset.theme); render(); return; }
     if (target.dataset.view) { view = target.dataset.view; render(); return; }
@@ -379,10 +440,12 @@
     if (target.dataset.editPerson) { openPersonModal(state.people.find(function (item) { return item.id === target.dataset.editPerson; })); return; }
     if (target.dataset.editAccount) { openAccountModal(state.accounts.find(function (item) { return item.id === target.dataset.editAccount; })); return; }
     if (target.dataset.editTransaction) { openTransactionModal(state.transactions.find(function (item) { return item.id === target.dataset.editTransaction; })); return; }
+    if (target.dataset.editSchedule) { openScheduledModal(state.scheduledTransactions.find(function (item) { return item.id === target.dataset.editSchedule; })); return; }
     if (target.dataset.deleteEnvironment) { confirmDelete('este ambiente y todo su contenido', function () { deleteEnvironment(target.dataset.deleteEnvironment); }); return; }
     if (target.dataset.deletePerson) { confirmDelete('esta persona y sus cuentas', function () { deletePerson(target.dataset.deletePerson); }); return; }
     if (target.dataset.deleteAccount) { confirmDelete('esta cuenta y sus movimientos', function () { deleteAccount(target.dataset.deleteAccount); }); return; }
     if (target.dataset.deleteTransaction) { confirmDelete('este movimiento', function () { deleteTransaction(target.dataset.deleteTransaction); }); return; }
+    if (target.dataset.deleteSchedule) { confirmDelete('este movimiento programado', function () { deleteScheduled(target.dataset.deleteSchedule); }); return; }
     var action = target.dataset.action;
     if (action === 'google-login') { localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); }
     if (action === 'account-menu' || action === 'profile') { var menu = document.getElementById('account-menu'); if (menu) { menu.classList.toggle('open'); } }
@@ -393,6 +456,7 @@
     if (action === 'add-account') { openAccountModal(); }
     if (action === 'open-transactions') { view = 'transactions'; render(); }
     if (action === 'add-transaction') { openTransactionModal(); }
+    if (action === 'add-scheduled') { openScheduledModal(); }
   });
   document.addEventListener('submit', function (event) { if (event.target.id === 'login-form') { event.preventDefault(); localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); } });
   document.addEventListener('change', function (event) {
