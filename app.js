@@ -123,14 +123,15 @@
   function accountChart(account) {
     var values = accountHistory(account);
     var maxMagnitude = Math.max.apply(null, values.map(function (value) { return Math.abs(value); }).concat([1]));
+    var zeroLine = 97;
     var points = values.map(function (value, index) {
-      return { x: 26 + (320 * index / Math.max(values.length - 1, 1)), y: 150 - (value / maxMagnitude * 105) };
+      return { x: 26 + (320 * index / Math.max(values.length - 1, 1)), y: zeroLine - (value / maxMagnitude * 64) };
     });
     var curve = smoothPath(points);
-    var area = curve + ' L' + points[points.length - 1].x + ' 150 L' + points[0].x + ' 150 Z';
+    var area = curve + ' L' + points[points.length - 1].x + ' ' + zeroLine + ' L' + points[0].x + ' ' + zeroLine + ' Z';
     var circles = points.map(function (point) { return '<circle class="chart-point" cx="' + point.x + '" cy="' + point.y + '" r="3"></circle>'; }).join('');
     var maxLabel = money(maxMagnitude);
-    return '<div class="mini-chart" role="img" aria-label="Evolucion real del saldo de la cuenta"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="45" x2="346" y2="45"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="150" x2="346" y2="150"></line><text class="chart-label" x="3" y="48">' + maxLabel + '</text><text class="chart-label" x="3" y="154">$ 0</text><text class="chart-label" x="26" y="178">Inicio</text><text class="chart-label" x="312" y="178">Actual</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>';
+    return '<div class="mini-chart" role="img" aria-label="Evolucion real del saldo de la cuenta"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="33" x2="346" y2="33"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="161" x2="346" y2="161"></line><text class="chart-label" x="3" y="36">+' + maxLabel + '</text><text class="chart-label" x="3" y="101">$ 0</text><text class="chart-label" x="3" y="165">-' + maxLabel + '</text><text class="chart-label" x="26" y="178">Inicio</text><text class="chart-label" x="312" y="178">Actual</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>';
   }
   function renderAccounts() {
     var person = selectedPerson();
