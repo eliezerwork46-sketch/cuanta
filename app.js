@@ -88,9 +88,49 @@
     app.innerHTML = header('PERSONAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="environments">Ambientes</button> / ' + env.name + '</p><div class="heading-row"><div><h1>Personas</h1><p class="lead">Selecciona a quien pertenece la cuenta que quieres consultar.</p></div></div><div class="person-carousel">' + cards + '<button type="button" class="person-card new-card" data-action="add-person"><div><span>+</span>Agregar persona</div></button></div></section>' + closeApp();
   }
 
-  function chartPath(account) {
-    var rise = account.future >= account.current;
-    return rise ? 'M20 145 C67 135 91 89 130 107 S190 157 226 108 S285 62 350 48' : 'M20 55 C69 69 93 112 130 98 S191 62 228 112 S294 139 350 162';
+  function accountHistory(account) {
+    var balance = Number(account.initial) || 0;
+    var values = [balance];
+    var entries = state.transactions.filter(function (transaction) {
+      return transaction.accountId === account.id || transaction.destinationId === account.id;
+    }).sort(function (first, second) {
+      return Number(first.createdAt || 0) - Number(second.createdAt || 0);
+    });
+    entries.forEach(function (transaction) {
+      if (transaction.accountId === account.id) {
+        if (transaction.type === 'income') { balance += transaction.amount; }
+        if (transaction.type === 'expense' || transaction.type === 'transfer') { balance -= transaction.amount; }
+      }
+      if (transaction.destinationId === account.id && transaction.type === 'transfer') { balance += transaction.amount; }
+      values.push(balance);
+    });
+    if (values[values.length - 1] !== account.current) { values.push(account.current); }
+    return values;
+  }
+  function smoothPath(points) {
+    if (points.length === 1) { return 'M' + points[0].x + ' ' + points[0].y + ' L346 ' + points[0].y; }
+    if (points.length === 2) { return 'M' + points[0].x + ' ' + points[0].y + ' L' + points[1].x + ' ' + points[1].y; }
+    var path = 'M' + points[0].x + ' ' + points[0].y;
+    var i;
+    for (i = 1; i < points.length - 1; i += 1) {
+      var middleX = (points[i].x + points[i + 1].x) / 2;
+      var middleY = (points[i].y + points[i + 1].y) / 2;
+      path += ' Q' + points[i].x + ' ' + points[i].y + ' ' + middleX + ' ' + middleY;
+    }
+    path += ' Q' + points[points.length - 2].x + ' ' + points[points.length - 2].y + ' ' + points[points.length - 1].x + ' ' + points[points.length - 1].y;
+    return path;
+  }
+  function accountChart(account) {
+    var values = accountHistory(account);
+    var maxMagnitude = Math.max.apply(null, values.map(function (value) { return Math.abs(value); }).concat([1]));
+    var points = values.map(function (value, index) {
+      return { x: 26 + (320 * index / Math.max(values.length - 1, 1)), y: 150 - (value / maxMagnitude * 105) };
+    });
+    var curve = smoothPath(points);
+    var area = curve + ' L' + points[points.length - 1].x + ' 150 L' + points[0].x + ' 150 Z';
+    var circles = points.map(function (point) { return '<circle class="chart-point" cx="' + point.x + '" cy="' + point.y + '" r="3"></circle>'; }).join('');
+    var maxLabel = money(maxMagnitude);
+    return '<div class="mini-chart" role="img" aria-label="Evolucion real del saldo de la cuenta"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="45" x2="346" y2="45"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="150" x2="346" y2="150"></line><text class="chart-label" x="3" y="48">' + maxLabel + '</text><text class="chart-label" x="3" y="154">$ 0</text><text class="chart-label" x="26" y="178">Inicio</text><text class="chart-label" x="312" y="178">Actual</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>';
   }
   function renderAccounts() {
     var person = selectedPerson();
@@ -100,7 +140,7 @@
     var rows = accounts.map(function (item) {
       return '<button type="button" class="account-row ' + (item.id === state.selectedAccount ? 'selected' : '') + '" data-open-account="' + item.id + '"><div><h2>' + item.nickname + '</h2><p>' + item.bank + ' · ' + item.type + '</p></div><div class="money-col"><small>ACTUAL</small><strong>' + money(item.current) + '</strong><small>FUTURO ' + money(item.future) + '</small></div></button>';
     }).join('');
-    var detail = account ? '<section class="account-detail"><h2>' + account.nickname + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + account.bank + ' · ' + account.type + '<br>Proyeccion ' + money(account.future) + '</p><div class="mini-chart"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="20" y1="45" x2="350" y2="45"></line><line class="chart-grid" x1="20" y1="100" x2="350" y2="100"></line><line class="chart-grid" x1="20" y1="155" x2="350" y2="155"></line><path class="chart-area" d="' + chartPath(account) + ' L350 172 L20 172 Z"></path><path class="chart-curve" d="' + chartPath(account) + '"></path></svg></div><div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="delete" type="button" data-delete-account="' + account.id + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
+    var detail = account ? '<section class="account-detail"><h2>' + account.nickname + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + account.bank + ' · ' + account.type + '<br>Proyeccion ' + money(account.future) + '</p>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="delete" type="button" data-delete-account="' + account.id + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
     app.innerHTML = header('CUENTAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="people">Ambientes / ' + selectedEnvironment().name + '</button> / ' + person.name + '</p><div class="heading-row"><div><h1>Mis cuentas</h1><p class="lead">Elige una cuenta para ver sus movimientos.</p></div></div><div class="accounts-layout"><section class="accounts-list">' + rows + '<button type="button" class="account-row" data-action="add-account"><div><h2>+ Agregar cuenta</h2><p>Conecta o registra otra cuenta</p></div></button></section>' + detail + '</div></section>' + closeApp();
   }
 
@@ -203,7 +243,7 @@
         event.preventDefault();
         var amount = Number(form.querySelector('#tx-amount').value); var current = selectedAccount(); var txType = type.value; var category = form.querySelector('#tx-category').value; var subcategory = form.querySelector('#tx-subcategory').value; var destinationId = destinationSelect.value;
         if (txType === 'transfer') { var target = state.accounts.find(function (item) { return item.id === destinationId; }); category = 'Transferencia'; subcategory = target ? target.nickname : subcategory; current.current -= amount; current.future -= amount; if (target) { target.current += amount; target.future += amount; } } else if (txType === 'income') { current.current += amount; current.future += amount; } else { current.current -= amount; current.future -= amount; }
-        state.transactions.unshift({ id: id('tx'), accountId: current.id, category: category, subcategory: subcategory, type: txType, payment: form.querySelector('#tx-payment').value, amount: amount, date: 'Hoy', destinationId: destinationId, beneficiary: form.querySelector('#tx-beneficiary').value, description: form.querySelector('#tx-description').value });
+        state.transactions.unshift({ id: id('tx'), accountId: current.id, category: category, subcategory: subcategory, type: txType, payment: form.querySelector('#tx-payment').value, amount: amount, date: 'Hoy', createdAt: Date.now(), destinationId: destinationId, beneficiary: form.querySelector('#tx-beneficiary').value, description: form.querySelector('#tx-description').value });
         refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
       });
     });

@@ -106,6 +106,8 @@ body.dark .action { color: #11203a; }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-area { fill: var(--blue-soft); }
 .chart-curve { fill: none; stroke: var(--blue); stroke-linecap: round; stroke-width: 3; }
+.chart-point { fill: var(--blue); stroke: var(--panel); stroke-width: 2; }
+.chart-label { fill: var(--muted); font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace; font-size: 10px; }
 .detail-actions { display: flex; gap: 9px; margin-top: 16px; }
 
 .transactions-toolbar { align-items: end; display: flex; justify-content: space-between; margin-bottom: 11px; }
