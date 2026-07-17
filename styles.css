@@ -103,6 +103,10 @@ body.dark .action { color: #11203a; }
 .big-money { font-size: 29px; font-weight: 500; letter-spacing: -.08em; margin: 14px 0 5px; }
 .mini-chart { height: 190px; margin-top: 18px; width: 100%; }
 .mini-chart svg { height: 100%; width: 100%; }
+.chart-heading { align-items: center; color: var(--muted); display: flex; font-size: 11px; justify-content: space-between; margin-top: 18px; }
+.chart-heading strong { color: var(--text); font-size: 13px; font-weight: 500; }
+.chart-controls { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+.chart-controls .filter { min-width: 110px; }
 .chart-grid { stroke: var(--line); stroke-width: 1; }
 .chart-area { fill: var(--blue-soft); }
 .chart-curve { fill: none; stroke: var(--blue); stroke-linecap: round; stroke-width: 3; }

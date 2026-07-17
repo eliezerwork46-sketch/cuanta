@@ -88,24 +88,49 @@
     app.innerHTML = header('PERSONAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="environments">Ambientes</button> / ' + env.name + '</p><div class="heading-row"><div><h1>Personas</h1><p class="lead">Selecciona a quien pertenece la cuenta que quieres consultar.</p></div></div><div class="person-carousel">' + cards + '<button type="button" class="person-card new-card" data-action="add-person"><div><span>+</span>Agregar persona</div></button></div></section>' + closeApp();
   }
 
-  function accountHistory(account) {
-    var balance = Number(account.initial) || 0;
-    var values = [balance];
-    var entries = state.transactions.filter(function (transaction) {
-      return transaction.accountId === account.id || transaction.destinationId === account.id;
-    }).sort(function (first, second) {
-      return Number(first.createdAt || 0) - Number(second.createdAt || 0);
-    });
-    entries.forEach(function (transaction) {
+  function transactionTime(transaction) {
+    if (transaction.occurredAt) { return Number(transaction.occurredAt); }
+    if (transaction.createdAt) { return Number(transaction.createdAt); }
+    return Date.now();
+  }
+  function accountEvents(account) {
+    var events = [];
+    state.transactions.forEach(function (transaction) {
+      var amount = Number(transaction.amount) || 0;
       if (transaction.accountId === account.id) {
-        if (transaction.type === 'income') { balance += transaction.amount; }
-        if (transaction.type === 'expense' || transaction.type === 'transfer') { balance -= transaction.amount; }
+        events.push({ time: transactionTime(transaction), incoming: transaction.type === 'income' ? amount : 0, outgoing: transaction.type === 'expense' || transaction.type === 'transfer' ? amount : 0, balance: transaction.type === 'income' ? amount : -amount });
       }
-      if (transaction.destinationId === account.id && transaction.type === 'transfer') { balance += transaction.amount; }
-      values.push(balance);
+      if (transaction.destinationId === account.id && transaction.type === 'transfer') {
+        events.push({ time: transactionTime(transaction), incoming: amount, outgoing: 0, balance: amount });
+      }
     });
-    if (values[values.length - 1] !== account.current) { values.push(account.current); }
-    return values;
+    return events.sort(function (first, second) { return first.time - second.time; });
+  }
+  function dateLabel(date, period) {
+    if (period === 'day') { return String(date.getHours()).padStart(2, '0') + ':00'; }
+    if (period === 'year') { return date.toLocaleDateString('es-ES', { month: 'short' }).replace('.', ''); }
+    return String(date.getDate()).padStart(2, '0') + '/' + String(date.getMonth() + 1).padStart(2, '0');
+  }
+  function chartBuckets(period) {
+    var now = new Date();
+    var buckets = [];
+    var index;
+    if (period === 'year') {
+      for (index = 11; index >= 0; index -= 1) {
+        var monthStart = new Date(now.getFullYear(), now.getMonth() - index, 1);
+        var monthEnd = new Date(now.getFullYear(), now.getMonth() - index + 1, 1);
+        buckets.push({ start: monthStart.getTime(), end: monthEnd.getTime(), label: dateLabel(monthStart, period), incoming: 0, outgoing: 0, balance: 0 });
+      }
+      return buckets;
+    }
+    var count = period === 'day' ? 6 : period === 'week' ? 7 : 6;
+    var duration = period === 'day' ? 4 * 60 * 60 * 1000 : period === 'week' ? 24 * 60 * 60 * 1000 : 5 * 24 * 60 * 60 * 1000;
+    var start = now.getTime() - count * duration;
+    for (index = 0; index < count; index += 1) {
+      var bucketStart = start + index * duration;
+      buckets.push({ start: bucketStart, end: bucketStart + duration, label: dateLabel(new Date(bucketStart), period), incoming: 0, outgoing: 0, balance: 0 });
+    }
+    return buckets;
   }
   function smoothPath(points) {
     if (points.length === 1) { return 'M' + points[0].x + ' ' + points[0].y + ' L346 ' + points[0].y; }
@@ -121,17 +146,32 @@
     return path;
   }
   function accountChart(account) {
-    var values = accountHistory(account);
-    var maxMagnitude = Math.max.apply(null, values.map(function (value) { return Math.abs(value); }).concat([1]));
-    var zeroLine = 97;
-    var points = values.map(function (value, index) {
-      return { x: 26 + (320 * index / Math.max(values.length - 1, 1)), y: zeroLine - (value / maxMagnitude * 64) };
+    var chartState = state.accountChart || { metric: 'balance', period: 'month' };
+    var events = accountEvents(account);
+    var buckets = chartBuckets(chartState.period);
+    var initialBalance = account.current - events.reduce(function (total, event) { return total + event.balance; }, 0);
+    var runningBalance = initialBalance;
+    events.forEach(function (event) { if (event.time < buckets[0].start) { runningBalance += event.balance; } });
+    buckets.forEach(function (bucket) {
+      events.forEach(function (event) {
+        if (event.time >= bucket.start && event.time < bucket.end) { bucket.incoming += event.incoming; bucket.outgoing += event.outgoing; runningBalance += event.balance; }
+      });
+      bucket.balance = runningBalance;
     });
+    var values = buckets.map(function (bucket) { return bucket[chartState.metric]; });
+    var balanceMode = chartState.metric === 'balance';
+    var maxMagnitude = Math.max.apply(null, values.map(function (value) { return balanceMode ? Math.abs(value) : value; }).concat([1]));
+    var zeroLine = balanceMode ? 97 : 150;
+    var amplitude = balanceMode ? 64 : 110;
+    var points = values.map(function (value, index) { return { x: 26 + (320 * index / Math.max(values.length - 1, 1)), y: zeroLine - (value / maxMagnitude * amplitude) }; });
     var curve = smoothPath(points);
     var area = curve + ' L' + points[points.length - 1].x + ' ' + zeroLine + ' L' + points[0].x + ' ' + zeroLine + ' Z';
     var circles = points.map(function (point) { return '<circle class="chart-point" cx="' + point.x + '" cy="' + point.y + '" r="3"></circle>'; }).join('');
-    var maxLabel = money(maxMagnitude);
-    return '<div class="mini-chart" role="img" aria-label="Evolucion real del saldo de la cuenta"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="33" x2="346" y2="33"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="161" x2="346" y2="161"></line><text class="chart-label" x="3" y="36">+' + maxLabel + '</text><text class="chart-label" x="3" y="101">$ 0</text><text class="chart-label" x="3" y="165">-' + maxLabel + '</text><text class="chart-label" x="26" y="178">Inicio</text><text class="chart-label" x="312" y="178">Actual</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>';
+    var title = chartState.metric === 'incoming' ? 'Entradas' : chartState.metric === 'outgoing' ? 'Salidas' : 'Balance';
+    var topLabel = (balanceMode ? '+' : '') + money(maxMagnitude);
+    var lowerLabel = balanceMode ? '-' + money(maxMagnitude) : '$ 0';
+    var controls = '<div class="chart-controls"><div class="filter"><label for="account-chart-metric">Vista</label><select id="account-chart-metric"><option value="incoming"' + (chartState.metric === 'incoming' ? ' selected' : '') + '>Entradas</option><option value="outgoing"' + (chartState.metric === 'outgoing' ? ' selected' : '') + '>Salidas</option><option value="balance"' + (chartState.metric === 'balance' ? ' selected' : '') + '>Balance</option></select></div><div class="filter"><label for="account-chart-period">Periodo</label><select id="account-chart-period"><option value="day"' + (chartState.period === 'day' ? ' selected' : '') + '>1 dia</option><option value="week"' + (chartState.period === 'week' ? ' selected' : '') + '>1 semana</option><option value="month"' + (chartState.period === 'month' ? ' selected' : '') + '>1 mes</option><option value="year"' + (chartState.period === 'year' ? ' selected' : '') + '>1 ano</option></select></div></div>';
+    return '<div class="chart-heading"><span>' + title + ' en el tiempo</span><strong>' + money(values[values.length - 1]) + '</strong></div><div class="mini-chart" role="img" aria-label="Grafico temporal de ' + title.toLowerCase() + ' de la cuenta seleccionada"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="33" x2="346" y2="33"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="161" x2="346" y2="161"></line><text class="chart-label" x="3" y="36">' + topLabel + '</text><text class="chart-label" x="3" y="101">$ 0</text><text class="chart-label" x="3" y="165">' + lowerLabel + '</text><text class="chart-label" x="26" y="178">' + buckets[0].label + '</text><text class="chart-label" x="303" y="178">' + buckets[buckets.length - 1].label + '</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>' + controls;
   }
   function renderAccounts() {
     var person = selectedPerson();
@@ -242,9 +282,9 @@
       type.addEventListener('change', function () { var transfer = type.value === 'transfer'; destination.classList.toggle('hidden', !transfer); destinationSelect.required = transfer; });
       form.addEventListener('submit', function (event) {
         event.preventDefault();
-        var amount = Number(form.querySelector('#tx-amount').value); var current = selectedAccount(); var txType = type.value; var category = form.querySelector('#tx-category').value; var subcategory = form.querySelector('#tx-subcategory').value; var destinationId = destinationSelect.value;
+        var amount = Number(form.querySelector('#tx-amount').value); var current = selectedAccount(); var txType = type.value; var category = form.querySelector('#tx-category').value; var subcategory = form.querySelector('#tx-subcategory').value; var destinationId = destinationSelect.value; var dateInput = form.querySelector('#tx-date').value; var occurredAt = dateInput ? new Date(dateInput + 'T12:00:00').getTime() : Date.now();
         if (txType === 'transfer') { var target = state.accounts.find(function (item) { return item.id === destinationId; }); category = 'Transferencia'; subcategory = target ? target.nickname : subcategory; current.current -= amount; current.future -= amount; if (target) { target.current += amount; target.future += amount; } } else if (txType === 'income') { current.current += amount; current.future += amount; } else { current.current -= amount; current.future -= amount; }
-        state.transactions.unshift({ id: id('tx'), accountId: current.id, category: category, subcategory: subcategory, type: txType, payment: form.querySelector('#tx-payment').value, amount: amount, date: 'Hoy', createdAt: Date.now(), destinationId: destinationId, beneficiary: form.querySelector('#tx-beneficiary').value, description: form.querySelector('#tx-description').value });
+        state.transactions.unshift({ id: id('tx'), accountId: current.id, category: category, subcategory: subcategory, type: txType, payment: form.querySelector('#tx-payment').value, amount: amount, date: dateInput || 'Hoy', occurredAt: occurredAt, createdAt: Date.now(), destinationId: destinationId, beneficiary: form.querySelector('#tx-beneficiary').value, description: form.querySelector('#tx-description').value });
         refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
       });
     });
@@ -287,6 +327,14 @@
     if (action === 'add-transaction') { openTransactionModal(); }
   });
   document.addEventListener('submit', function (event) { if (event.target.id === 'login-form') { event.preventDefault(); localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); } });
-  document.addEventListener('change', function (event) { if (event.target.id === 'transaction-filter') { document.querySelectorAll('.transaction-row').forEach(function (row) { row.classList.toggle('hidden', event.target.value !== 'all' && row.dataset.kind !== event.target.value); }); } });
+  document.addEventListener('change', function (event) {
+    if (event.target.id === 'transaction-filter') { document.querySelectorAll('.transaction-row').forEach(function (row) { row.classList.toggle('hidden', event.target.value !== 'all' && row.dataset.kind !== event.target.value); }); }
+    if (event.target.id === 'account-chart-metric' || event.target.id === 'account-chart-period') {
+      state.accountChart = state.accountChart || { metric: 'balance', period: 'month' };
+      if (event.target.id === 'account-chart-metric') { state.accountChart.metric = event.target.value; }
+      if (event.target.id === 'account-chart-period') { state.accountChart.period = event.target.value; }
+      save(); renderAccounts();
+    }
+  });
   render();
 }());
