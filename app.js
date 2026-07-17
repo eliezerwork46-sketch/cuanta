@@ -51,7 +51,11 @@
   function selectedPerson() { return state.people.find(function (item) { return item.id === state.selectedPerson; }); }
   function selectedAccount() { return state.accounts.find(function (item) { return item.id === state.selectedAccount; }); }
   function personAccounts(personId) { return state.accounts.filter(function (item) { return item.personId === personId; }); }
+  function dateKey(date) {
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  }
   function scheduledOccurrences(schedule) {
+    if (schedule.active === false) { return []; }
     var occurrences = [];
     var occurrence = new Date(schedule.date + 'T12:00:00');
     var today = new Date();
@@ -59,8 +63,11 @@
     var horizon = new Date(today);
     horizon.setDate(horizon.getDate() + 30);
     var safety = 0;
-    while (occurrence <= horizon && safety < 60) {
-      if (occurrence >= today) { occurrences.push(new Date(occurrence)); }
+    while (occurrence <= horizon && safety < 1000) {
+      var key = dateKey(occurrence);
+      var applied = (schedule.appliedDates || []).indexOf(key) !== -1;
+      var skipped = (schedule.skippedDates || []).indexOf(key) !== -1;
+      if (occurrence >= today && !applied && !skipped) { occurrences.push(new Date(occurrence)); }
       if (schedule.recurrence === 'weekly') { occurrence.setDate(occurrence.getDate() + 7); }
       else if (schedule.recurrence === 'monthly') { occurrence.setMonth(occurrence.getMonth() + 1); }
       else { break; }
@@ -221,7 +228,7 @@
     if (!account) { view = 'accounts'; render(); return; }
     var entries = state.transactions.filter(function (item) { return item.accountId === account.id; });
     var rows = entries.map(transactionRow).join('');
-    var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id && item.active !== false; });
+    var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id; });
     var scheduleRows = schedules.map(scheduledRow).join('');
     app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="accounts">Ambientes / ' + selectedEnvironment().name + ' / ' + selectedPerson().name + ' / ' + account.nickname + '</button></p><div class="heading-row"><div><h1>Movimientos</h1><p class="lead">' + account.nickname + ' · ' + money(account.current) + ' actuales · Proyeccion ' + money(account.future) + '</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-scheduled">+ Programar movimiento</button><button class="action" type="button" data-action="add-transaction">+ Agregar movimiento</button></div></div><section class="scheduled-section"><div class="scheduled-heading"><h2>Proximos movimientos</h2><span class="subtle">Proyeccion de 30 dias</span></div><div class="scheduled-list">' + (scheduleRows || '<p class="subtle" style="padding:18px">No hay movimientos programados.</p>') + '</div></section><div class="transactions-toolbar"><h2>Transacciones recientes</h2><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option>Este mes</option><option>Ultimos 30 dias</option><option>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all">Todo</option><option value="income">Ingresos</option><option value="expense">Egresos</option><option value="transfer">Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + (rows || '<p class="subtle" style="padding:18px">Aun no hay movimientos en esta cuenta.</p>') + '</section></section>' + closeApp();
   }
@@ -233,7 +240,27 @@
   function scheduledRow(item) {
     var recurrence = item.recurrence === 'weekly' ? 'Cada semana' : item.recurrence === 'monthly' ? 'Cada mes' : 'Una vez';
     var symbol = item.type === 'income' ? '+' : '-';
-    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + item.date + ' · ' + recurrence + '</p></div><span class="amount ' + item.type + '">' + symbol + ' ' + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-schedule="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + item.id + '" aria-label="Eliminar movimiento programado">×</button></article>';
+    var next = nextPendingOccurrence(item);
+    var status = item.active === false ? 'Pausado' : next ? (next.overdue ? 'Vencido: ' : 'Proximo: ') + next.key : item.appliedDates && item.appliedDates.length ? 'Realizado' : 'Omitido';
+    var lifecycle = item.active === false ? '<button class="schedule-apply" type="button" data-toggle-schedule="' + item.id + '">Reanudar</button>' : next ? '<button class="schedule-apply" type="button" data-apply-schedule="' + item.id + '">Registrar</button><button class="edit-transaction" type="button" data-skip-schedule="' + item.id + '">Omitir</button><button class="edit-transaction" type="button" data-toggle-schedule="' + item.id + '">Pausar</button>' : '';
+    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + recurrence + ' · ' + status + '</p></div><span class="amount ' + item.type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="schedule-actions">' + lifecycle + '</div><button class="edit-transaction" type="button" data-edit-schedule="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + item.id + '" aria-label="Eliminar movimiento programado">×</button></article>';
+  }
+  function nextPendingOccurrence(schedule) {
+    if (schedule.active === false) { return null; }
+    var occurrence = new Date(schedule.date + 'T12:00:00');
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var safety = 0;
+    while (safety < 1000) {
+      var key = dateKey(occurrence);
+      var processed = (schedule.appliedDates || []).indexOf(key) !== -1 || (schedule.skippedDates || []).indexOf(key) !== -1;
+      if (!processed) { return { date: new Date(occurrence), key: key, overdue: occurrence < today }; }
+      if (schedule.recurrence === 'weekly') { occurrence.setDate(occurrence.getDate() + 7); }
+      else if (schedule.recurrence === 'monthly') { occurrence.setMonth(occurrence.getMonth() + 1); }
+      else { return null; }
+      safety += 1;
+    }
+    return null;
   }
 
   function modal(title, body, onReady) {
@@ -402,7 +429,7 @@
     modal(editing ? 'Editar movimiento programado' : 'Programar movimiento', '<div class="fields"><div class="field"><label for="schedule-category">Categoria</label><select id="schedule-category">' + optionList(categories, item.category) + '</select></div><div class="field"><label for="schedule-subcategory">Subcategoria</label><input id="schedule-subcategory" required value="' + escapeValue(item.subcategory) + '" placeholder="Ej. Electricidad"></div><div class="field"><label for="schedule-type">Tipo</label><select id="schedule-type"><option value="expense"' + (item.type === 'expense' ? ' selected' : '') + '>Egreso</option><option value="income"' + (item.type === 'income' ? ' selected' : '') + '>Ingreso</option></select></div><div class="field"><label for="schedule-amount">Monto</label><input id="schedule-amount" min="1" required type="number" value="' + escapeValue(item.amount) + '" placeholder="0"></div><div class="field"><label for="schedule-date">Primera fecha</label><input id="schedule-date" required type="date" value="' + escapeValue(item.date || todayInputValue()) + '"></div><div class="field"><label for="schedule-recurrence">Repetir</label><select id="schedule-recurrence"><option value="none"' + (item.recurrence === 'none' ? ' selected' : '') + '>Una vez</option><option value="weekly"' + (item.recurrence === 'weekly' ? ' selected' : '') + '>Cada semana</option><option value="monthly"' + (item.recurrence === 'monthly' ? ' selected' : '') + '>Cada mes</option></select></div><div class="field full"><label for="schedule-payment">Tipo de pago</label><select id="schedule-payment">' + optionList(['Debito', 'Credito', 'Efectivo', 'Pix'], item.payment) + '</select></div><div class="field full"><label for="schedule-beneficiary">Beneficiario (opcional)</label><input id="schedule-beneficiary" value="' + escapeValue(item.beneficiary) + '" placeholder="Persona o entidad"></div><div class="field full"><label for="schedule-description">Descripcion (opcional)</label><textarea id="schedule-description" placeholder="Nota adicional">' + escapeValue(item.description) + '</textarea></div></div>', function (form) {
       form.addEventListener('submit', function (event) {
         event.preventDefault();
-        var schedule = existing || { id: id('schedule'), accountId: selectedAccount().id, active: true, createdAt: Date.now() };
+        var schedule = existing || { id: id('schedule'), accountId: selectedAccount().id, active: true, appliedDates: [], skippedDates: [], createdAt: Date.now() };
         schedule.category = form.querySelector('#schedule-category').value; schedule.subcategory = form.querySelector('#schedule-subcategory').value; schedule.type = form.querySelector('#schedule-type').value; schedule.amount = Number(form.querySelector('#schedule-amount').value); schedule.date = form.querySelector('#schedule-date').value; schedule.recurrence = form.querySelector('#schedule-recurrence').value; schedule.payment = form.querySelector('#schedule-payment').value; schedule.beneficiary = form.querySelector('#schedule-beneficiary').value; schedule.description = form.querySelector('#schedule-description').value;
         if (!existing) { state.scheduledTransactions.push(schedule); }
         refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
@@ -411,6 +438,31 @@
   }
   function deleteScheduled(scheduleId) {
     state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return schedule.id !== scheduleId; });
+    refreshEnvironmentStats(); save(); renderTransactions();
+  }
+  function applyScheduled(scheduleId) {
+    var schedule = state.scheduledTransactions.find(function (item) { return item.id === scheduleId; });
+    var next = schedule ? nextPendingOccurrence(schedule) : null;
+    if (!schedule || !next) { return; }
+    var transaction = { id: id('tx'), accountId: schedule.accountId, category: schedule.category, subcategory: schedule.subcategory, type: schedule.type, payment: schedule.payment, amount: schedule.amount, date: next.key, occurredAt: next.date.getTime(), createdAt: Date.now(), destinationId: '', beneficiary: schedule.beneficiary, description: schedule.description };
+    schedule.appliedDates = schedule.appliedDates || [];
+    schedule.appliedDates.push(next.key);
+    state.transactions.unshift(transaction);
+    applyTransactionImpact(transaction, 1);
+    refreshEnvironmentStats(); save(); renderTransactions();
+  }
+  function skipScheduled(scheduleId) {
+    var schedule = state.scheduledTransactions.find(function (item) { return item.id === scheduleId; });
+    var next = schedule ? nextPendingOccurrence(schedule) : null;
+    if (!schedule || !next) { return; }
+    schedule.skippedDates = schedule.skippedDates || [];
+    schedule.skippedDates.push(next.key);
+    refreshEnvironmentStats(); save(); renderTransactions();
+  }
+  function toggleScheduled(scheduleId) {
+    var schedule = state.scheduledTransactions.find(function (item) { return item.id === scheduleId; });
+    if (!schedule) { return; }
+    schedule.active = schedule.active === false;
     refreshEnvironmentStats(); save(); renderTransactions();
   }
 
@@ -429,7 +481,7 @@
   }
 
   document.addEventListener('click', function (event) {
-    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-theme]');
+    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-apply-schedule], [data-skip-schedule], [data-toggle-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-theme]');
     if (!target) { return; }
     if (target.dataset.theme) { localStorage.setItem(themeKey, target.dataset.theme); render(); return; }
     if (target.dataset.view) { view = target.dataset.view; render(); return; }
@@ -441,6 +493,9 @@
     if (target.dataset.editAccount) { openAccountModal(state.accounts.find(function (item) { return item.id === target.dataset.editAccount; })); return; }
     if (target.dataset.editTransaction) { openTransactionModal(state.transactions.find(function (item) { return item.id === target.dataset.editTransaction; })); return; }
     if (target.dataset.editSchedule) { openScheduledModal(state.scheduledTransactions.find(function (item) { return item.id === target.dataset.editSchedule; })); return; }
+    if (target.dataset.applySchedule) { applyScheduled(target.dataset.applySchedule); return; }
+    if (target.dataset.skipSchedule) { skipScheduled(target.dataset.skipSchedule); return; }
+    if (target.dataset.toggleSchedule) { toggleScheduled(target.dataset.toggleSchedule); return; }
     if (target.dataset.deleteEnvironment) { confirmDelete('este ambiente y todo su contenido', function () { deleteEnvironment(target.dataset.deleteEnvironment); }); return; }
     if (target.dataset.deletePerson) { confirmDelete('esta persona y sus cuentas', function () { deletePerson(target.dataset.deletePerson); }); return; }
     if (target.dataset.deleteAccount) { confirmDelete('esta cuenta y sus movimientos', function () { deleteAccount(target.dataset.deleteAccount); }); return; }

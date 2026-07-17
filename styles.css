@@ -130,12 +130,13 @@ body.dark .action { color: #11203a; }
 .transaction-row p, .date { color: var(--muted); font-size: 11px; margin: 0; }
 .scheduled-section { margin-bottom: 24px; }
 .scheduled-heading { align-items: center; display: flex; justify-content: space-between; margin-bottom: 10px; }
-.scheduled-row { align-items: center; border-bottom: 1px solid var(--line); display: grid; gap: 12px; grid-template-columns: 35px minmax(0, 1fr) auto auto auto; padding: 13px 16px; }
+.scheduled-row { align-items: center; border-bottom: 1px solid var(--line); display: grid; gap: 12px; grid-template-columns: 35px minmax(0, 1fr) auto auto auto auto; padding: 13px 16px; }
 .scheduled-row:last-child { border-bottom: 0; }
 .scheduled-row h2 { font-size: 13px; margin: 0 0 3px; }
 .scheduled-row p { color: var(--muted); font-size: 11px; margin: 0; }
 .scheduled-icon { align-items: center; background: var(--blue-soft); border-radius: 50%; color: var(--blue); display: flex; height: 29px; justify-content: center; width: 29px; }
 .schedule-apply { background: transparent; border: 1px solid var(--blue); border-radius: 7px; color: var(--blue); padding: 6px 8px; }
+.schedule-actions { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; }
 .amount { font-size: 13px; font-weight: 500; min-width: 80px; text-align: right; }
 .amount.income { color: var(--green); }
 .amount.expense { color: var(--red); }
@@ -183,6 +184,7 @@ body.dark .modal-actions .modal-save { background: #9fc2ff !important; border-co
   .date { display: none; }
   .transaction-row { grid-template-columns: 35px minmax(0, 1fr) auto auto auto; }
   .scheduled-row { grid-template-columns: 35px minmax(0, 1fr) auto auto; }
+  .schedule-actions { grid-column: 2 / -1; justify-content: flex-start; }
   .modal .fields { grid-template-columns: 1fr; }
   .field.full { grid-column: auto; }
 }
