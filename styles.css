@@ -145,6 +145,8 @@ body.dark .action { color: #11203a; }
 .modal-actions button { background: transparent; border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 9px 12px; }
 .modal-actions .action { background: var(--blue); border-color: var(--blue); color: #fff; }
 body.dark .modal-actions .action { background: #9fc2ff; border-color: #9fc2ff; color: #0b1729; }
+.modal-actions .modal-save { background: var(--blue) !important; border-color: var(--blue) !important; color: #fff !important; opacity: 1 !important; }
+body.dark .modal-actions .modal-save { background: #9fc2ff !important; border-color: #9fc2ff !important; color: #0b1729 !important; }
 .hidden { display: none !important; }
 
 @media (max-width: 800px) {

@@ -118,7 +118,7 @@
   }
 
   function modal(title, body, onReady) {
-    modalRoot.innerHTML = '<div class="modal-backdrop"><form class="modal" id="modal-form"><h2>' + title + '</h2>' + body + '<div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="action" type="submit">Guardar</button></div></form></div>';
+    modalRoot.innerHTML = '<div class="modal-backdrop"><form class="modal" id="modal-form"><h2>' + title + '</h2>' + body + '<div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="action modal-save" type="submit">Guardar</button></div></form></div>';
     modalRoot.querySelector('[data-action="close-modal"]').addEventListener('click', closeModal);
     if (onReady) { onReady(modalRoot.querySelector('#modal-form')); }
   }
