@@ -74,8 +74,8 @@
       return '<button type="button" class="env-card ' + (env.id === state.selectedEnvironment ? 'selected' : '') + '" data-open-environment="' + env.id + '"><span class="env-photo ' + (env.photo ? 'image' : '') + '"' + image + '></span><h2>' + env.name + '</h2><p class="description">' + env.description + '</p><div class="env-data"><div><small>ACTUAL</small><strong>' + money(env.current) + '</strong></div><div><small>FUTURO</small><strong class="future">' + money(env.future) + '</strong></div></div></button>';
     }).join('');
     var selected = selectedEnvironment();
-    var deleteButton = selected ? '<button class="delete" type="button" data-delete-environment="' + selected.id + '">Eliminar ambiente</button>' : '';
-    app.innerHTML = header('AMBIENTES') + '<section class="view"><p class="crumb">Ambientes</p><div class="heading-row"><div><h1>Tus ambientes</h1><p class="lead">Elige un espacio para ver a quienes lo habitan y sus cuentas.</p></div>' + deleteButton + '</div><div class="environment-grid">' + cards + '<button type="button" class="env-card new-card" data-action="add-environment"><div><span>+</span>Nuevo ambiente</div></button></div></section>' + closeApp();
+    var environmentActions = selected ? '<div class="heading-actions"><button class="ghost" type="button" data-edit-environment="' + selected.id + '">Editar</button><button class="delete" type="button" data-delete-environment="' + selected.id + '">Eliminar ambiente</button></div>' : '';
+    app.innerHTML = header('AMBIENTES') + '<section class="view"><p class="crumb">Ambientes</p><div class="heading-row"><div><h1>Tus ambientes</h1><p class="lead">Elige un espacio para ver a quienes lo habitan y sus cuentas.</p></div>' + environmentActions + '</div><div class="environment-grid">' + cards + '<button type="button" class="env-card new-card" data-action="add-environment"><div><span>+</span>Nuevo ambiente</div></button></div></section>' + closeApp();
   }
 
   function renderPeople() {
@@ -83,7 +83,8 @@
     var people = state.people.filter(function (person) { return person.environmentId === env.id; });
     var cards = people.map(function (person) {
       var initials = person.name.split(' ').map(function (part) { return part[0]; }).join('').slice(0, 2);
-      return '<article class="person-card"><button type="button" class="ghost" data-open-person="' + person.id + '"><span class="person-avatar">' + initials + '</span><h2>' + person.name + '</h2><p>' + personAccounts(person.id).length + ' cuentas registradas</p></button><button type="button" class="delete" data-delete-person="' + person.id + '">Eliminar</button></article>';
+      var avatar = person.photo ? '<span class="person-avatar" style="background-image:url(\'' + person.photo + '\'); background-size:cover"><span class="hidden">' + initials + '</span></span>' : '<span class="person-avatar">' + initials + '</span>';
+      return '<article class="person-card"><button type="button" class="ghost" data-open-person="' + person.id + '">' + avatar + '<h2>' + person.name + '</h2><p>' + personAccounts(person.id).length + ' cuentas registradas</p></button><div class="person-actions"><button type="button" class="ghost" data-edit-person="' + person.id + '">Editar</button><button type="button" class="delete" data-delete-person="' + person.id + '">Eliminar</button></div></article>';
     }).join('');
     app.innerHTML = header('PERSONAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="environments">Ambientes</button> / ' + env.name + '</p><div class="heading-row"><div><h1>Personas</h1><p class="lead">Selecciona a quien pertenece la cuenta que quieres consultar.</p></div></div><div class="person-carousel">' + cards + '<button type="button" class="person-card new-card" data-action="add-person"><div><span>+</span>Agregar persona</div></button></div></section>' + closeApp();
   }
@@ -181,7 +182,7 @@
     var rows = accounts.map(function (item) {
       return '<button type="button" class="account-row ' + (item.id === state.selectedAccount ? 'selected' : '') + '" data-open-account="' + item.id + '"><div><h2>' + item.nickname + '</h2><p>' + item.bank + ' · ' + item.type + '</p></div><div class="money-col"><small>ACTUAL</small><strong>' + money(item.current) + '</strong><small>FUTURO ' + money(item.future) + '</small></div></button>';
     }).join('');
-    var detail = account ? '<section class="account-detail"><h2>' + account.nickname + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + account.bank + ' · ' + account.type + '<br>Proyeccion ' + money(account.future) + '</p>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="delete" type="button" data-delete-account="' + account.id + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
+    var detail = account ? '<section class="account-detail"><h2>' + account.nickname + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + account.bank + ' · ' + account.type + '<br>Proyeccion ' + money(account.future) + '</p>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="ghost" type="button" data-edit-account="' + account.id + '">Editar</button><button class="delete" type="button" data-delete-account="' + account.id + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
     app.innerHTML = header('CUENTAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="people">Ambientes / ' + selectedEnvironment().name + '</button> / ' + person.name + '</p><div class="heading-row"><div><h1>Mis cuentas</h1><p class="lead">Elige una cuenta para ver sus movimientos.</p></div></div><div class="accounts-layout"><section class="accounts-list">' + rows + '<button type="button" class="account-row" data-action="add-account"><div><h2>+ Agregar cuenta</h2><p>Conecta o registra otra cuenta</p></div></button></section>' + detail + '</div></section>' + closeApp();
   }
 
@@ -195,7 +196,7 @@
 
   function transactionRow(item) {
     var symbol = item.type === 'income' ? '+' : item.type === 'expense' ? '-' : '>';
-    return '<article class="transaction-row" data-kind="' + item.type + '"><span class="transaction-icon ' + item.type + '">' + symbol + '</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + item.payment + '</p></div><span class="date">' + item.date + '</span><span class="amount ' + item.type + '">' + (item.type === 'transfer' ? '' : symbol + ' ') + money(item.amount) + '</span><button class="delete-transaction" type="button" data-delete-transaction="' + item.id + '" aria-label="Eliminar movimiento">×</button></article>';
+    return '<article class="transaction-row" data-kind="' + item.type + '"><span class="transaction-icon ' + item.type + '">' + symbol + '</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + item.payment + '</p></div><span class="date">' + item.date + '</span><span class="amount ' + item.type + '">' + (item.type === 'transfer' ? '' : symbol + ' ') + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-transaction="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + item.id + '" aria-label="Eliminar movimiento">×</button></article>';
   }
 
   function modal(title, body, onReady) {
@@ -208,6 +209,33 @@
     modalRoot.innerHTML = '<div class="modal-backdrop"><section class="modal"><h2>Eliminar ' + label + '</h2><p class="lead">Estas seguro que quieres eliminar definitivamente este elemento?</p><p class="subtle">Esta accion no se puede deshacer.</p><div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="delete" type="button" id="confirm-delete">Eliminar definitivamente</button></div></section></div>';
     modalRoot.querySelector('[data-action="close-modal"]').addEventListener('click', closeModal);
     modalRoot.querySelector('#confirm-delete').addEventListener('click', function () { onConfirm(); closeModal(); });
+  }
+  function escapeValue(value) {
+    return String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function todayInputValue() {
+    var date = new Date();
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  }
+  function inputDateValue(transaction) {
+    if (transaction && transaction.occurredAt) { var date = new Date(transaction.occurredAt); return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0'); }
+    if (transaction && /^\d{4}-\d{2}-\d{2}$/.test(transaction.date || '')) { return transaction.date; }
+    return todayInputValue();
+  }
+  function optionList(values, selected) {
+    return values.map(function (value) { return '<option' + (value === selected ? ' selected' : '') + '>' + escapeValue(value) + '</option>'; }).join('');
+  }
+  function applyTransactionImpact(transaction, direction) {
+    var source = state.accounts.find(function (account) { return account.id === transaction.accountId; });
+    var amount = (Number(transaction.amount) || 0) * direction;
+    if (source) {
+      if (transaction.type === 'income') { source.current += amount; source.future += amount; }
+      if (transaction.type === 'expense' || transaction.type === 'transfer') { source.current -= amount; source.future -= amount; }
+    }
+    if (transaction.type === 'transfer' && transaction.destinationId) {
+      var destination = state.accounts.find(function (account) { return account.id === transaction.destinationId; });
+      if (destination) { destination.current += amount; destination.future += amount; }
+    }
   }
   function deleteEnvironment(environmentId) {
     var accountIds = state.accounts.filter(function (account) { return account.environmentId === environmentId; }).map(function (account) { return account.id; });
@@ -240,51 +268,87 @@
   }
   function deleteTransaction(transactionId) {
     var transaction = state.transactions.find(function (item) { return item.id === transactionId; });
-    var account = selectedAccount();
-    if (!transaction || !account) { return; }
-    if (transaction.type === 'income') { account.current -= transaction.amount; account.future -= transaction.amount; }
-    if (transaction.type === 'expense') { account.current += transaction.amount; account.future += transaction.amount; }
-    if (transaction.type === 'transfer') { account.current += transaction.amount; account.future += transaction.amount; var target = state.accounts.find(function (item) { return item.id === transaction.destinationId; }); if (target) { target.current -= transaction.amount; target.future -= transaction.amount; } }
+    if (!transaction) { return; }
+    applyTransactionImpact(transaction, -1);
     state.transactions = state.transactions.filter(function (item) { return item.id !== transactionId; });
     refreshEnvironmentStats(); save(); renderTransactions();
   }
 
-  function openEnvironmentModal() {
-    modal('Nuevo ambiente', '<div class="fields"><div class="field full"><label for="env-name">Nombre del ambiente</label><input id="env-name" required placeholder="Ej. Casa"></div><div class="field"><label for="env-type">Tipo</label><select id="env-type"><option>Casa</option><option>Negocio</option></select></div><div class="field full"><label for="env-description">Descripcion (opcional)</label><input id="env-description" placeholder="Para que usaras este ambiente"></div><div class="field full"><label for="env-photo">Foto del ambiente (opcional)</label><input id="env-photo" accept="image/*" type="file"></div></div>', function (form) {
+  function readImage(file, fallback, done) {
+    if (!file) { done(fallback || ''); return; }
+    var reader = new FileReader();
+    reader.onload = function () { done(reader.result); };
+    reader.readAsDataURL(file);
+  }
+  function openEnvironmentModal(existing) {
+    var editing = Boolean(existing);
+    var item = existing || { name: '', type: 'Casa', description: '', photo: '' };
+    modal(editing ? 'Editar ambiente' : 'Nuevo ambiente', '<div class="fields"><div class="field full"><label for="env-name">Nombre del ambiente</label><input id="env-name" required value="' + escapeValue(item.name) + '" placeholder="Ej. Casa"></div><div class="field"><label for="env-type">Tipo</label><select id="env-type">' + optionList(['Casa', 'Negocio'], item.type) + '</select></div><div class="field full"><label for="env-description">Descripcion (opcional)</label><input id="env-description" value="' + escapeValue(item.description) + '" placeholder="Para que usaras este ambiente"></div><div class="field full"><label for="env-photo">Foto del ambiente (opcional)</label><input id="env-photo" accept="image/*" type="file"></div></div>', function (form) {
       form.addEventListener('submit', function (event) {
         event.preventDefault();
-        var photo = form.querySelector('#env-photo').files[0];
-        var add = function (image) {
-          var item = { id: id('env'), name: form.querySelector('#env-name').value, type: form.querySelector('#env-type').value, description: form.querySelector('#env-description').value, people: 0, accounts: 0, current: 0, future: 0, photo: image || '' };
-          state.environments.push(item); state.selectedEnvironment = item.id; save(); closeModal(); view = 'people'; render();
-        };
-        if (photo) { var reader = new FileReader(); reader.onload = function () { add(reader.result); }; reader.readAsDataURL(photo); } else { add(''); }
+        readImage(form.querySelector('#env-photo').files[0], item.photo, function (image) {
+          var environment = existing || { id: id('env'), people: 0, accounts: 0, current: 0, future: 0 };
+          environment.name = form.querySelector('#env-name').value; environment.type = form.querySelector('#env-type').value; environment.description = form.querySelector('#env-description').value; environment.photo = image;
+          if (!existing) { state.environments.push(environment); state.selectedEnvironment = environment.id; }
+          refreshEnvironmentStats(); save(); closeModal();
+          if (existing) { renderEnvironments(); } else { view = 'people'; render(); }
+        });
       });
     });
   }
 
-  function openPersonModal() {
-    modal('Agregar persona', '<div class="fields"><div class="field full"><label for="person-name">Nombre</label><input id="person-name" required placeholder="Nombre y apellido"></div><div class="field full"><label for="person-photo">Foto (opcional)</label><input id="person-photo" accept="image/*" type="file"></div></div>', function (form) {
-      form.addEventListener('submit', function (event) { event.preventDefault(); var item = { id: id('person'), environmentId: state.selectedEnvironment, name: form.querySelector('#person-name').value, photo: '' }; state.people.push(item); state.selectedPerson = item.id; refreshEnvironmentStats(); save(); closeModal(); renderPeople(); });
+  function openPersonModal(existing) {
+    var editing = Boolean(existing);
+    var item = existing || { name: '', photo: '' };
+    modal(editing ? 'Editar persona' : 'Agregar persona', '<div class="fields"><div class="field full"><label for="person-name">Nombre</label><input id="person-name" required value="' + escapeValue(item.name) + '" placeholder="Nombre y apellido"></div><div class="field full"><label for="person-photo">Foto (opcional)</label><input id="person-photo" accept="image/*" type="file"></div></div>', function (form) {
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        readImage(form.querySelector('#person-photo').files[0], item.photo, function (image) {
+          var person = existing || { id: id('person'), environmentId: state.selectedEnvironment };
+          person.name = form.querySelector('#person-name').value; person.photo = image;
+          if (!existing) { state.people.push(person); state.selectedPerson = person.id; }
+          refreshEnvironmentStats(); save(); closeModal(); renderPeople();
+        });
+      });
     });
   }
 
-  function openAccountModal() {
-    modal('Agregar cuenta', '<div class="fields"><div class="field"><label for="account-name">Apodo</label><input id="account-name" required placeholder="Ej. Cuenta diaria"></div><div class="field"><label for="account-bank">Banco</label><input id="account-bank" required placeholder="Nombre del banco"></div><div class="field"><label for="account-type">Tipo de cuenta</label><select id="account-type"><option>Corriente</option><option>Ahorros</option><option>Credito</option><option>Efectivo</option></select></div><div class="field"><label for="account-initial">Monto inicial (opcional)</label><input id="account-initial" min="0" type="number" value="0"></div><div class="field full"><label for="account-description">Descripcion (opcional)</label><input id="account-description" placeholder="Nota de la cuenta"></div><div class="field"><label for="account-url">Enlace web (opcional)</label><input id="account-url" type="url" placeholder="https://"></div><div class="field"><label for="account-number">Numero de cuenta (opcional)</label><input id="account-number" placeholder="0000"></div></div>', function (form) {
-      form.addEventListener('submit', function (event) { event.preventDefault(); var initial = Number(form.querySelector('#account-initial').value); var item = { id: id('account'), environmentId: state.selectedEnvironment, personId: state.selectedPerson, nickname: form.querySelector('#account-name').value, bank: form.querySelector('#account-bank').value, type: form.querySelector('#account-type').value, current: initial, future: initial, initial: initial }; state.accounts.push(item); state.selectedAccount = item.id; refreshEnvironmentStats(); save(); closeModal(); renderAccounts(); });
+  function openAccountModal(existing) {
+    var editing = Boolean(existing);
+    var item = existing || { nickname: '', bank: '', type: 'Corriente', initial: 0, description: '', url: '', number: '' };
+    modal(editing ? 'Editar cuenta' : 'Agregar cuenta', '<div class="fields"><div class="field"><label for="account-name">Apodo</label><input id="account-name" required value="' + escapeValue(item.nickname) + '" placeholder="Ej. Cuenta diaria"></div><div class="field"><label for="account-bank">Banco</label><input id="account-bank" required value="' + escapeValue(item.bank) + '" placeholder="Nombre del banco"></div><div class="field"><label for="account-type">Tipo de cuenta</label><select id="account-type">' + optionList(['Corriente', 'Ahorros', 'Credito', 'Efectivo'], item.type) + '</select></div><div class="field"><label for="account-initial">Monto inicial (opcional)</label><input id="account-initial" min="0" type="number" value="' + Number(item.initial || 0) + '"></div><div class="field full"><label for="account-description">Descripcion (opcional)</label><input id="account-description" value="' + escapeValue(item.description) + '" placeholder="Nota de la cuenta"></div><div class="field"><label for="account-url">Enlace web (opcional)</label><input id="account-url" type="url" value="' + escapeValue(item.url) + '" placeholder="https://"></div><div class="field"><label for="account-number">Numero de cuenta (opcional)</label><input id="account-number" value="' + escapeValue(item.number) + '" placeholder="0000"></div></div>', function (form) {
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var account = existing || { id: id('account'), environmentId: state.selectedEnvironment, personId: state.selectedPerson, current: 0, future: 0 };
+        var initial = Number(form.querySelector('#account-initial').value) || 0;
+        if (existing) { var difference = initial - Number(account.initial || 0); account.current += difference; account.future += difference; }
+        else { account.current = initial; account.future = initial; state.accounts.push(account); state.selectedAccount = account.id; }
+        account.nickname = form.querySelector('#account-name').value; account.bank = form.querySelector('#account-bank').value; account.type = form.querySelector('#account-type').value; account.initial = initial; account.description = form.querySelector('#account-description').value; account.url = form.querySelector('#account-url').value; account.number = form.querySelector('#account-number').value;
+        refreshEnvironmentStats(); save(); closeModal(); renderAccounts();
+      });
     });
   }
 
-  function openTransactionModal() {
-    var destinations = state.accounts.filter(function (item) { return item.environmentId === state.selectedEnvironment && item.id !== state.selectedAccount; }).map(function (item) { var owner = state.people.find(function (person) { return person.id === item.personId; }); return '<option value="' + item.id + '">' + (owner ? owner.name : 'Sin persona') + ' · ' + item.nickname + '</option>'; }).join('');
-    modal('Agregar movimiento', '<div class="fields"><div class="field"><label for="tx-category">Categoria</label><select id="tx-category"><option>Alimentacion</option><option>Facturas</option><option>Trabajo</option><option>Movilidad</option><option>Otros</option></select></div><div class="field"><label for="tx-subcategory">Subcategoria</label><input id="tx-subcategory" required placeholder="Ej. Electricidad"></div><div class="field"><label for="tx-type">Tipo</label><select id="tx-type"><option value="expense">Egreso</option><option value="income">Ingreso</option><option value="transfer">Transferencia</option></select></div><div class="field hidden" id="destination-field"><label for="tx-destination">Cuenta de destino</label><select id="tx-destination"><option value="">Selecciona una cuenta</option>' + destinations + '</select></div><div class="field"><label for="tx-amount">Monto</label><input id="tx-amount" min="1" required type="number" placeholder="0"></div><div class="field"><label for="tx-date">Fecha</label><input id="tx-date" type="date"></div><div class="field full"><label for="tx-payment">Tipo de pago</label><select id="tx-payment"><option>Debito</option><option>Credito</option><option>Efectivo</option><option>Pix</option></select></div><div class="field full"><label for="tx-beneficiary">Beneficiario (opcional)</label><input id="tx-beneficiary" placeholder="Persona o entidad"></div><div class="field full"><label for="tx-description">Descripcion (opcional)</label><textarea id="tx-description" placeholder="Nota adicional"></textarea></div></div>', function (form) {
+  function openTransactionModal(existing) {
+    var editing = Boolean(existing);
+    var sourceAccount = editing ? state.accounts.find(function (account) { return account.id === existing.accountId; }) : selectedAccount();
+    var item = existing || { category: 'Alimentacion', subcategory: '', type: 'expense', payment: 'Debito', amount: '', destinationId: '', beneficiary: '', description: '' };
+    var destinations = state.accounts.filter(function (account) { return account.environmentId === sourceAccount.environmentId && account.id !== sourceAccount.id; }).map(function (account) { var owner = state.people.find(function (person) { return person.id === account.personId; }); return '<option value="' + account.id + '"' + (account.id === item.destinationId ? ' selected' : '') + '>' + escapeValue(owner ? owner.name : 'Sin persona') + ' · ' + escapeValue(account.nickname) + '</option>'; }).join('');
+    var categories = ['Alimentacion', 'Facturas', 'Trabajo', 'Movilidad', 'Otros'];
+    if (categories.indexOf(item.category) === -1) { categories.push(item.category); }
+    modal(editing ? 'Editar movimiento' : 'Agregar movimiento', '<div class="fields"><div class="field"><label for="tx-category">Categoria</label><select id="tx-category">' + optionList(categories, item.category) + '</select></div><div class="field"><label for="tx-subcategory">Subcategoria</label><input id="tx-subcategory" required value="' + escapeValue(item.subcategory) + '" placeholder="Ej. Electricidad"></div><div class="field"><label for="tx-type">Tipo</label><select id="tx-type"><option value="expense"' + (item.type === 'expense' ? ' selected' : '') + '>Egreso</option><option value="income"' + (item.type === 'income' ? ' selected' : '') + '>Ingreso</option><option value="transfer"' + (item.type === 'transfer' ? ' selected' : '') + '>Transferencia</option></select></div><div class="field ' + (item.type === 'transfer' ? '' : 'hidden') + '" id="destination-field"><label for="tx-destination">Cuenta de destino</label><select id="tx-destination"><option value="">Selecciona una cuenta</option>' + destinations + '</select></div><div class="field"><label for="tx-amount">Monto</label><input id="tx-amount" min="1" required type="number" value="' + escapeValue(item.amount) + '" placeholder="0"></div><div class="field"><label for="tx-date">Fecha</label><input id="tx-date" required type="date" value="' + inputDateValue(existing) + '"></div><div class="field full"><label for="tx-payment">Tipo de pago</label><select id="tx-payment">' + optionList(['Debito', 'Credito', 'Efectivo', 'Pix'], item.payment) + '</select></div><div class="field full"><label for="tx-beneficiary">Beneficiario (opcional)</label><input id="tx-beneficiary" value="' + escapeValue(item.beneficiary) + '" placeholder="Persona o entidad"></div><div class="field full"><label for="tx-description">Descripcion (opcional)</label><textarea id="tx-description" placeholder="Nota adicional">' + escapeValue(item.description) + '</textarea></div></div>', function (form) {
       var type = form.querySelector('#tx-type'); var destination = form.querySelector('#destination-field'); var destinationSelect = form.querySelector('#tx-destination');
+      destinationSelect.required = type.value === 'transfer';
       type.addEventListener('change', function () { var transfer = type.value === 'transfer'; destination.classList.toggle('hidden', !transfer); destinationSelect.required = transfer; });
       form.addEventListener('submit', function (event) {
         event.preventDefault();
-        var amount = Number(form.querySelector('#tx-amount').value); var current = selectedAccount(); var txType = type.value; var category = form.querySelector('#tx-category').value; var subcategory = form.querySelector('#tx-subcategory').value; var destinationId = destinationSelect.value; var dateInput = form.querySelector('#tx-date').value; var occurredAt = dateInput ? new Date(dateInput + 'T12:00:00').getTime() : Date.now();
-        if (txType === 'transfer') { var target = state.accounts.find(function (item) { return item.id === destinationId; }); category = 'Transferencia'; subcategory = target ? target.nickname : subcategory; current.current -= amount; current.future -= amount; if (target) { target.current += amount; target.future += amount; } } else if (txType === 'income') { current.current += amount; current.future += amount; } else { current.current -= amount; current.future -= amount; }
-        state.transactions.unshift({ id: id('tx'), accountId: current.id, category: category, subcategory: subcategory, type: txType, payment: form.querySelector('#tx-payment').value, amount: amount, date: dateInput || 'Hoy', occurredAt: occurredAt, createdAt: Date.now(), destinationId: destinationId, beneficiary: form.querySelector('#tx-beneficiary').value, description: form.querySelector('#tx-description').value });
+        if (existing) { applyTransactionImpact(existing, -1); }
+        var dateInput = form.querySelector('#tx-date').value;
+        var transaction = existing || { id: id('tx'), accountId: sourceAccount.id, createdAt: Date.now() };
+        transaction.type = type.value; transaction.amount = Number(form.querySelector('#tx-amount').value); transaction.payment = form.querySelector('#tx-payment').value; transaction.destinationId = transaction.type === 'transfer' ? destinationSelect.value : ''; transaction.category = transaction.type === 'transfer' ? 'Transferencia' : form.querySelector('#tx-category').value; transaction.subcategory = form.querySelector('#tx-subcategory').value; transaction.date = dateInput; transaction.occurredAt = new Date(dateInput + 'T12:00:00').getTime(); transaction.beneficiary = form.querySelector('#tx-beneficiary').value; transaction.description = form.querySelector('#tx-description').value;
+        if (transaction.type === 'transfer') { var target = state.accounts.find(function (account) { return account.id === transaction.destinationId; }); if (target) { transaction.subcategory = target.nickname; } }
+        if (!existing) { state.transactions.unshift(transaction); }
+        applyTransactionImpact(transaction, 1);
         refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
       });
     });
@@ -304,13 +368,17 @@
   }
 
   document.addEventListener('click', function (event) {
-    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-theme]');
+    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-theme]');
     if (!target) { return; }
     if (target.dataset.theme) { localStorage.setItem(themeKey, target.dataset.theme); render(); return; }
     if (target.dataset.view) { view = target.dataset.view; render(); return; }
     if (target.dataset.openEnvironment) { state.selectedEnvironment = target.dataset.openEnvironment; var person = state.people.find(function (item) { return item.environmentId === state.selectedEnvironment; }); if (person) { state.selectedPerson = person.id; } save(); view = 'people'; render(); return; }
     if (target.dataset.openPerson) { state.selectedPerson = target.dataset.openPerson; var account = personAccounts(state.selectedPerson)[0]; if (account) { state.selectedAccount = account.id; } save(); view = 'accounts'; render(); return; }
     if (target.dataset.openAccount) { state.selectedAccount = target.dataset.openAccount; save(); renderAccounts(); return; }
+    if (target.dataset.editEnvironment) { openEnvironmentModal(state.environments.find(function (item) { return item.id === target.dataset.editEnvironment; })); return; }
+    if (target.dataset.editPerson) { openPersonModal(state.people.find(function (item) { return item.id === target.dataset.editPerson; })); return; }
+    if (target.dataset.editAccount) { openAccountModal(state.accounts.find(function (item) { return item.id === target.dataset.editAccount; })); return; }
+    if (target.dataset.editTransaction) { openTransactionModal(state.transactions.find(function (item) { return item.id === target.dataset.editTransaction; })); return; }
     if (target.dataset.deleteEnvironment) { confirmDelete('este ambiente y todo su contenido', function () { deleteEnvironment(target.dataset.deleteEnvironment); }); return; }
     if (target.dataset.deletePerson) { confirmDelete('esta persona y sus cuentas', function () { deletePerson(target.dataset.deletePerson); }); return; }
     if (target.dataset.deleteAccount) { confirmDelete('esta cuenta y sus movimientos', function () { deleteAccount(target.dataset.deleteAccount); }); return; }
