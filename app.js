@@ -9,6 +9,30 @@
     return '$ ' + Number(value).toLocaleString('es-ES');
   }
 
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeImageUrl(value) {
+    var url = String(value || '');
+    return /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(url) ? url : '';
+  }
+
+  function addMonthsClamped(date, months, preferredDay) {
+    var result = new Date(date);
+    var day = preferredDay || result.getDate();
+    result.setDate(1);
+    result.setMonth(result.getMonth() + months);
+    var lastDay = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
+    result.setDate(Math.min(day, lastDay));
+    return result;
+  }
+
   function seed() {
     return {
       user: { name: 'Eliezer Prieto' },
@@ -45,7 +69,15 @@
   removeOldDemoData();
   var view = localStorage.getItem(sessionKey) ? 'environments' : 'login';
 
-  function save() { localStorage.setItem(storageKey, JSON.stringify(state)); }
+  function save() {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+      return true;
+    } catch (error) {
+      window.alert('No se pudieron guardar los cambios. Reduce el tamano de las imagenes o libera espacio del navegador.');
+      return false;
+    }
+  }
   function id(prefix) { return prefix + '-' + Date.now().toString(36); }
   function selectedEnvironment() { return state.environments.find(function (item) { return item.id === state.selectedEnvironment; }); }
   function selectedPerson() { return state.people.find(function (item) { return item.id === state.selectedPerson; }); }
@@ -58,6 +90,7 @@
     if (schedule.active === false) { return []; }
     var occurrences = [];
     var occurrence = new Date(schedule.date + 'T12:00:00');
+    var preferredDay = occurrence.getDate();
     var today = new Date();
     today.setHours(0, 0, 0, 0);
     var horizon = new Date(today);
@@ -69,7 +102,7 @@
       var skipped = (schedule.skippedDates || []).indexOf(key) !== -1;
       if (occurrence >= today && !applied && !skipped) { occurrences.push(new Date(occurrence)); }
       if (schedule.recurrence === 'weekly') { occurrence.setDate(occurrence.getDate() + 7); }
-      else if (schedule.recurrence === 'monthly') { occurrence.setMonth(occurrence.getMonth() + 1); }
+      else if (schedule.recurrence === 'monthly') { occurrence = addMonthsClamped(occurrence, 1, preferredDay); }
       else { break; }
       safety += 1;
     }
@@ -97,7 +130,7 @@
   }
 
   function header(title) {
-    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom"></span><span>CUANTA · ' + title + '</span></div><div class="theme-switch"><button type="button" data-theme="light">Claro</button><button type="button" data-theme="dark">Oscuro</button></div></div><main class="app"><header class="app-header"><button type="button" class="identity" data-action="profile"><span class="person-mark"></span><span>' + state.user.name + '</span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Menu de cuenta"></button><div class="account-menu" id="account-menu"><button type="button" data-action="profile">Mi cuenta</button><button type="button" data-action="switch-user">Usar otra cuenta</button><button type="button" data-action="new-user">Crear una cuenta</button><button type="button" data-action="logout">Cerrar sesion</button></div></header>';
+    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom"></span><span>CUANTA · ' + escapeHtml(title) + '</span></div><div class="theme-switch"><button type="button" data-theme="light">Claro</button><button type="button" data-theme="dark">Oscuro</button></div></div><main class="app"><header class="app-header"><button type="button" class="identity" data-action="profile"><span class="person-mark"></span><span>' + escapeHtml(state.user.name) + '</span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Menu de cuenta"></button><div class="account-menu" id="account-menu"><button type="button" data-action="profile">Mi cuenta</button><button type="button" data-action="switch-user">Usar otra cuenta</button><button type="button" data-action="new-user">Crear una cuenta</button><button type="button" data-action="logout">Cerrar sesion</button></div></header>';
   }
   function closeApp() { return '</main></div>'; }
 
@@ -107,11 +140,12 @@
 
   function renderEnvironments() {
     var cards = state.environments.map(function (env) {
-      var image = env.photo ? ' style="background-image:url(\'' + env.photo + '\')"' : '';
-      return '<button type="button" class="env-card ' + (env.id === state.selectedEnvironment ? 'selected' : '') + '" data-open-environment="' + env.id + '"><span class="env-photo ' + (env.photo ? 'image' : '') + '"' + image + '></span><h2>' + env.name + '</h2><p class="description">' + env.description + '</p><div class="env-data"><div><small>ACTUAL</small><strong>' + money(env.current) + '</strong></div><div><small>FUTURO</small><strong class="future">' + money(env.future) + '</strong></div></div></button>';
+      var photo = safeImageUrl(env.photo);
+      var image = photo ? ' style="background-image:url(\'' + photo + '\')"' : '';
+      return '<button type="button" class="env-card ' + (env.id === state.selectedEnvironment ? 'selected' : '') + '" data-open-environment="' + escapeHtml(env.id) + '"><span class="env-photo ' + (photo ? 'image' : '') + '"' + image + '></span><h2>' + escapeHtml(env.name) + '</h2><p class="description">' + escapeHtml(env.description) + '</p><div class="env-data"><div><small>ACTUAL</small><strong>' + money(env.current) + '</strong></div><div><small>FUTURO</small><strong class="future">' + money(env.future) + '</strong></div></div></button>';
     }).join('');
     var selected = selectedEnvironment();
-    var environmentActions = selected ? '<div class="heading-actions"><button class="ghost" type="button" data-edit-environment="' + selected.id + '">Editar</button><button class="delete" type="button" data-delete-environment="' + selected.id + '">Eliminar ambiente</button></div>' : '';
+    var environmentActions = selected ? '<div class="heading-actions"><button class="ghost" type="button" data-edit-environment="' + escapeHtml(selected.id) + '">Editar</button><button class="delete" type="button" data-delete-environment="' + escapeHtml(selected.id) + '">Eliminar ambiente</button></div>' : '';
     app.innerHTML = header('AMBIENTES') + '<section class="view"><p class="crumb">Ambientes</p><div class="heading-row"><div><h1>Tus ambientes</h1><p class="lead">Elige un espacio para ver a quienes lo habitan y sus cuentas.</p></div>' + environmentActions + '</div><div class="environment-grid">' + cards + '<button type="button" class="env-card new-card" data-action="add-environment"><div><span>+</span>Nuevo ambiente</div></button></div></section>' + closeApp();
   }
 
@@ -120,16 +154,34 @@
     var people = state.people.filter(function (person) { return person.environmentId === env.id; });
     var cards = people.map(function (person) {
       var initials = person.name.split(' ').map(function (part) { return part[0]; }).join('').slice(0, 2);
-      var avatar = person.photo ? '<span class="person-avatar" style="background-image:url(\'' + person.photo + '\'); background-size:cover"><span class="hidden">' + initials + '</span></span>' : '<span class="person-avatar">' + initials + '</span>';
-      return '<article class="person-card"><button type="button" class="ghost" data-open-person="' + person.id + '">' + avatar + '<h2>' + person.name + '</h2><p>' + personAccounts(person.id).length + ' cuentas registradas</p></button><div class="person-actions"><button type="button" class="ghost" data-edit-person="' + person.id + '">Editar</button><button type="button" class="delete" data-delete-person="' + person.id + '">Eliminar</button></div></article>';
+      var photo = safeImageUrl(person.photo);
+      var avatar = photo ? '<span class="person-avatar" style="background-image:url(\'' + photo + '\'); background-size:cover"><span class="hidden">' + escapeHtml(initials) + '</span></span>' : '<span class="person-avatar">' + escapeHtml(initials) + '</span>';
+      return '<article class="person-card"><button type="button" class="ghost" data-open-person="' + escapeHtml(person.id) + '">' + avatar + '<h2>' + escapeHtml(person.name) + '</h2><p>' + personAccounts(person.id).length + ' cuentas registradas</p></button><div class="person-actions"><button type="button" class="ghost" data-edit-person="' + escapeHtml(person.id) + '">Editar</button><button type="button" class="delete" data-delete-person="' + escapeHtml(person.id) + '">Eliminar</button></div></article>';
     }).join('');
-    app.innerHTML = header('PERSONAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="environments">Ambientes</button> / ' + env.name + '</p><div class="heading-row"><div><h1>Personas</h1><p class="lead">Selecciona a quien pertenece la cuenta que quieres consultar.</p></div></div><div class="person-carousel">' + cards + '<button type="button" class="person-card new-card" data-action="add-person"><div><span>+</span>Agregar persona</div></button></div></section>' + closeApp();
+    app.innerHTML = header('PERSONAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="environments">Ambientes</button> / ' + escapeHtml(env.name) + '</p><div class="heading-row"><div><h1>Personas</h1><p class="lead">Selecciona a quien pertenece la cuenta que quieres consultar.</p></div></div><div class="person-carousel">' + cards + '<button type="button" class="person-card new-card" data-action="add-person"><div><span>+</span>Agregar persona</div></button></div></section>' + closeApp();
   }
 
   function transactionTime(transaction) {
     if (transaction.occurredAt) { return Number(transaction.occurredAt); }
     if (transaction.createdAt) { return Number(transaction.createdAt); }
     return Date.now();
+  }
+  function transactionPeriodStart(period) {
+    var now = new Date();
+    if (period === 'week') {
+      var day = now.getDay() || 7;
+      now.setDate(now.getDate() - day + 1);
+      now.setHours(0, 0, 0, 0);
+      return now.getTime();
+    }
+    if (period === '30-days') {
+      now.setDate(now.getDate() - 30);
+      now.setHours(0, 0, 0, 0);
+      return now.getTime();
+    }
+    now.setDate(1);
+    now.setHours(0, 0, 0, 0);
+    return now.getTime();
   }
   function accountEvents(account) {
     var events = [];
@@ -217,37 +269,51 @@
     if (!accounts.some(function (account) { return account.id === state.selectedAccount; })) { state.selectedAccount = accounts.length ? accounts[0].id : ''; }
     var account = selectedAccount();
     var rows = accounts.map(function (item) {
-      return '<button type="button" class="account-row ' + (item.id === state.selectedAccount ? 'selected' : '') + '" data-open-account="' + item.id + '"><div><h2>' + item.nickname + '</h2><p>' + item.bank + ' · ' + item.type + '</p></div><div class="money-col"><small>ACTUAL</small><strong>' + money(item.current) + '</strong><small>FUTURO ' + money(item.future) + '</small></div></button>';
+      return '<button type="button" class="account-row ' + (item.id === state.selectedAccount ? 'selected' : '') + '" data-open-account="' + escapeHtml(item.id) + '"><div><h2>' + escapeHtml(item.nickname) + '</h2><p>' + escapeHtml(item.bank) + ' · ' + escapeHtml(item.type) + '</p></div><div class="money-col"><small>ACTUAL</small><strong>' + money(item.current) + '</strong><small>FUTURO ' + money(item.future) + '</small></div></button>';
     }).join('');
-    var detail = account ? '<section class="account-detail"><h2>' + account.nickname + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + account.bank + ' · ' + account.type + '<br>Proyeccion ' + money(account.future) + '</p>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="ghost" type="button" data-edit-account="' + account.id + '">Editar</button><button class="delete" type="button" data-delete-account="' + account.id + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
-    app.innerHTML = header('CUENTAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="people">Ambientes / ' + selectedEnvironment().name + '</button> / ' + person.name + '</p><div class="heading-row"><div><h1>Mis cuentas</h1><p class="lead">Elige una cuenta para ver sus movimientos.</p></div></div><div class="accounts-layout"><section class="accounts-list">' + rows + '<button type="button" class="account-row" data-action="add-account"><div><h2>+ Agregar cuenta</h2><p>Conecta o registra otra cuenta</p></div></button></section>' + detail + '</div></section>' + closeApp();
+    var detail = account ? '<section class="account-detail"><h2>' + escapeHtml(account.nickname) + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + escapeHtml(account.bank) + ' · ' + escapeHtml(account.type) + '<br>Proyeccion ' + money(account.future) + '</p>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="ghost" type="button" data-edit-account="' + escapeHtml(account.id) + '">Editar</button><button class="delete" type="button" data-delete-account="' + escapeHtml(account.id) + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
+    app.innerHTML = header('CUENTAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="people">Ambientes / ' + escapeHtml(selectedEnvironment().name) + '</button> / ' + escapeHtml(person.name) + '</p><div class="heading-row"><div><h1>Mis cuentas</h1><p class="lead">Elige una cuenta para ver sus movimientos.</p></div></div><div class="accounts-layout"><section class="accounts-list">' + rows + '<button type="button" class="account-row" data-action="add-account"><div><h2>+ Agregar cuenta</h2><p>Conecta o registra otra cuenta</p></div></button></section>' + detail + '</div></section>' + closeApp();
   }
 
   function renderTransactions() {
     var account = selectedAccount();
     if (!account) { view = 'accounts'; render(); return; }
-    var entries = state.transactions.filter(function (item) { return item.accountId === account.id; });
-    var rows = entries.map(transactionRow).join('');
+    var period = state.transactionPeriod || 'month';
+    var kind = state.transactionKind || 'all';
+    var periodStart = transactionPeriodStart(period);
+    var entries = state.transactions.filter(function (item) {
+      var belongsToAccount = item.accountId === account.id || (item.type === 'transfer' && item.destinationId === account.id);
+      return belongsToAccount && transactionTime(item) >= periodStart && (kind === 'all' || item.type === kind);
+    }).sort(function (first, second) { return transactionTime(second) - transactionTime(first); });
+    var rows = entries.map(function (item) { return transactionRow(item, account.id); }).join('');
     var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id; });
     var scheduleRows = schedules.map(scheduledRow).join('');
-    app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="accounts">Ambientes / ' + selectedEnvironment().name + ' / ' + selectedPerson().name + ' / ' + account.nickname + '</button></p><div class="heading-row"><div><h1>Movimientos</h1><p class="lead">' + account.nickname + ' · ' + money(account.current) + ' actuales · Proyeccion ' + money(account.future) + '</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-scheduled">+ Programar movimiento</button><button class="action" type="button" data-action="add-transaction">+ Agregar movimiento</button></div></div><section class="scheduled-section"><div class="scheduled-heading"><h2>Proximos movimientos</h2><span class="subtle">Proyeccion de 30 dias</span></div><div class="scheduled-list">' + (scheduleRows || '<p class="subtle" style="padding:18px">No hay movimientos programados.</p>') + '</div></section><div class="transactions-toolbar"><h2>Transacciones recientes</h2><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option>Este mes</option><option>Ultimos 30 dias</option><option>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all">Todo</option><option value="income">Ingresos</option><option value="expense">Egresos</option><option value="transfer">Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + (rows || '<p class="subtle" style="padding:18px">Aun no hay movimientos en esta cuenta.</p>') + '</section></section>' + closeApp();
+    app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="accounts">Ambientes / ' + escapeHtml(selectedEnvironment().name) + ' / ' + escapeHtml(selectedPerson().name) + ' / ' + escapeHtml(account.nickname) + '</button></p><div class="heading-row"><div><h1>Movimientos</h1><p class="lead">' + escapeHtml(account.nickname) + ' · ' + money(account.current) + ' actuales · Proyeccion ' + money(account.future) + '</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-scheduled">+ Programar movimiento</button><button class="action" type="button" data-action="add-transaction">+ Agregar movimiento</button></div></div><section class="scheduled-section"><div class="scheduled-heading"><h2>Proximos movimientos</h2><span class="subtle">Proyeccion de 30 dias</span></div><div class="scheduled-list">' + (scheduleRows || '<p class="subtle" style="padding:18px">No hay movimientos programados.</p>') + '</div></section><div class="transactions-toolbar"><h2>Transacciones recientes</h2><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option value="month"' + (period === 'month' ? ' selected' : '') + '>Este mes</option><option value="30-days"' + (period === '30-days' ? ' selected' : '') + '>Ultimos 30 dias</option><option value="week"' + (period === 'week' ? ' selected' : '') + '>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all"' + (kind === 'all' ? ' selected' : '') + '>Todo</option><option value="income"' + (kind === 'income' ? ' selected' : '') + '>Ingresos</option><option value="expense"' + (kind === 'expense' ? ' selected' : '') + '>Egresos</option><option value="transfer"' + (kind === 'transfer' ? ' selected' : '') + '>Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + (rows || '<p class="subtle" style="padding:18px">No hay movimientos para estos filtros.</p>') + '</section></section>' + closeApp();
   }
 
-  function transactionRow(item) {
-    var symbol = item.type === 'income' ? '+' : item.type === 'expense' ? '-' : '>';
-    return '<article class="transaction-row" data-kind="' + item.type + '"><span class="transaction-icon ' + item.type + '">' + symbol + '</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + item.payment + '</p></div><span class="date">' + item.date + '</span><span class="amount ' + item.type + '">' + (item.type === 'transfer' ? '' : symbol + ' ') + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-transaction="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + item.id + '" aria-label="Eliminar movimiento">×</button></article>';
+  function transactionRow(item, accountId) {
+    var type = ['income', 'expense', 'transfer'].indexOf(item.type) !== -1 ? item.type : 'expense';
+    var incomingTransfer = type === 'transfer' && item.destinationId === accountId;
+    var symbol = type === 'income' || incomingTransfer ? '+' : type === 'expense' ? '-' : '>';
+    var source = incomingTransfer ? state.accounts.find(function (account) { return account.id === item.accountId; }) : null;
+    var category = incomingTransfer ? 'Transferencia recibida' : item.category;
+    var details = incomingTransfer ? (source ? source.nickname : 'Cuenta eliminada') : item.subcategory;
+    return '<article class="transaction-row" data-kind="' + type + '"><span class="transaction-icon ' + type + '">' + symbol + '</span><div><h2>' + escapeHtml(category) + '</h2><p>' + escapeHtml(details) + ' · ' + escapeHtml(item.payment) + '</p></div><span class="date">' + escapeHtml(item.date) + '</span><span class="amount ' + type + '">' + (type === 'transfer' && !incomingTransfer ? '' : symbol + ' ') + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-transaction="' + escapeHtml(item.id) + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + escapeHtml(item.id) + '" aria-label="Eliminar movimiento">×</button></article>';
   }
   function scheduledRow(item) {
     var recurrence = item.recurrence === 'weekly' ? 'Cada semana' : item.recurrence === 'monthly' ? 'Cada mes' : 'Una vez';
-    var symbol = item.type === 'income' ? '+' : '-';
+    var type = item.type === 'income' ? 'income' : 'expense';
+    var symbol = type === 'income' ? '+' : '-';
     var next = nextPendingOccurrence(item);
     var status = item.active === false ? 'Pausado' : next ? (next.overdue ? 'Vencido: ' : 'Proximo: ') + next.key : item.appliedDates && item.appliedDates.length ? 'Realizado' : 'Omitido';
-    var lifecycle = item.active === false ? '<button class="schedule-apply" type="button" data-toggle-schedule="' + item.id + '">Reanudar</button>' : next ? '<button class="schedule-apply" type="button" data-apply-schedule="' + item.id + '">Registrar</button><button class="edit-transaction" type="button" data-skip-schedule="' + item.id + '">Omitir</button><button class="edit-transaction" type="button" data-toggle-schedule="' + item.id + '">Pausar</button>' : '';
-    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + item.category + '</h2><p>' + item.subcategory + ' · ' + recurrence + ' · ' + status + '</p></div><span class="amount ' + item.type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="schedule-actions">' + lifecycle + '</div><button class="edit-transaction" type="button" data-edit-schedule="' + item.id + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + item.id + '" aria-label="Eliminar movimiento programado">×</button></article>';
+    var safeId = escapeHtml(item.id);
+    var lifecycle = item.active === false ? '<button class="schedule-apply" type="button" data-toggle-schedule="' + safeId + '">Reanudar</button>' : next ? '<button class="schedule-apply" type="button" data-apply-schedule="' + safeId + '">Registrar</button><button class="edit-transaction" type="button" data-skip-schedule="' + safeId + '">Omitir</button><button class="edit-transaction" type="button" data-toggle-schedule="' + safeId + '">Pausar</button>' : '';
+    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + escapeHtml(item.category) + '</h2><p>' + escapeHtml(item.subcategory) + ' · ' + recurrence + ' · ' + escapeHtml(status) + '</p></div><span class="amount ' + type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="schedule-actions">' + lifecycle + '</div><button class="edit-transaction" type="button" data-edit-schedule="' + safeId + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + safeId + '" aria-label="Eliminar movimiento programado">×</button></article>';
   }
   function nextPendingOccurrence(schedule) {
     if (schedule.active === false) { return null; }
     var occurrence = new Date(schedule.date + 'T12:00:00');
+    var preferredDay = occurrence.getDate();
     var today = new Date();
     today.setHours(0, 0, 0, 0);
     var safety = 0;
@@ -256,7 +322,7 @@
       var processed = (schedule.appliedDates || []).indexOf(key) !== -1 || (schedule.skippedDates || []).indexOf(key) !== -1;
       if (!processed) { return { date: new Date(occurrence), key: key, overdue: occurrence < today }; }
       if (schedule.recurrence === 'weekly') { occurrence.setDate(occurrence.getDate() + 7); }
-      else if (schedule.recurrence === 'monthly') { occurrence.setMonth(occurrence.getMonth() + 1); }
+      else if (schedule.recurrence === 'monthly') { occurrence = addMonthsClamped(occurrence, 1, preferredDay); }
       else { return null; }
       safety += 1;
     }
@@ -264,18 +330,18 @@
   }
 
   function modal(title, body, onReady) {
-    modalRoot.innerHTML = '<div class="modal-backdrop"><form class="modal" id="modal-form"><h2>' + title + '</h2>' + body + '<div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="action modal-save" type="submit">Guardar</button></div></form></div>';
+    modalRoot.innerHTML = '<div class="modal-backdrop"><form class="modal" id="modal-form"><h2>' + escapeHtml(title) + '</h2>' + body + '<div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="action modal-save" type="submit">Guardar</button></div></form></div>';
     modalRoot.querySelector('[data-action="close-modal"]').addEventListener('click', closeModal);
     if (onReady) { onReady(modalRoot.querySelector('#modal-form')); }
   }
   function closeModal() { modalRoot.innerHTML = ''; }
   function confirmDelete(label, onConfirm) {
-    modalRoot.innerHTML = '<div class="modal-backdrop"><section class="modal"><h2>Eliminar ' + label + '</h2><p class="lead">Estas seguro que quieres eliminar definitivamente este elemento?</p><p class="subtle">Esta accion no se puede deshacer.</p><div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="delete" type="button" id="confirm-delete">Eliminar definitivamente</button></div></section></div>';
+    modalRoot.innerHTML = '<div class="modal-backdrop"><section class="modal"><h2>Eliminar ' + escapeHtml(label) + '</h2><p class="lead">Estas seguro que quieres eliminar definitivamente este elemento?</p><p class="subtle">Esta accion no se puede deshacer.</p><div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="delete" type="button" id="confirm-delete">Eliminar definitivamente</button></div></section></div>';
     modalRoot.querySelector('[data-action="close-modal"]').addEventListener('click', closeModal);
     modalRoot.querySelector('#confirm-delete').addEventListener('click', function () { onConfirm(); closeModal(); });
   }
   function escapeValue(value) {
-    return String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return escapeHtml(value);
   }
   function todayInputValue() {
     var date = new Date();
@@ -301,13 +367,20 @@
       if (destination) { destination.current += amount; }
     }
   }
+  function removeAccountsAndRelatedData(accountIds) {
+    var relatedTransactions = state.transactions.filter(function (transaction) {
+      return accountIds.indexOf(transaction.accountId) !== -1 || accountIds.indexOf(transaction.destinationId) !== -1;
+    });
+    relatedTransactions.forEach(function (transaction) { applyTransactionImpact(transaction, -1); });
+    state.transactions = state.transactions.filter(function (transaction) { return relatedTransactions.indexOf(transaction) === -1; });
+    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return accountIds.indexOf(schedule.accountId) === -1; });
+    state.accounts = state.accounts.filter(function (account) { return accountIds.indexOf(account.id) === -1; });
+  }
   function deleteEnvironment(environmentId) {
     var accountIds = state.accounts.filter(function (account) { return account.environmentId === environmentId; }).map(function (account) { return account.id; });
+    removeAccountsAndRelatedData(accountIds);
     state.environments = state.environments.filter(function (environment) { return environment.id !== environmentId; });
     state.people = state.people.filter(function (person) { return person.environmentId !== environmentId; });
-    state.accounts = state.accounts.filter(function (account) { return account.environmentId !== environmentId; });
-    state.transactions = state.transactions.filter(function (transaction) { return accountIds.indexOf(transaction.accountId) === -1; });
-    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return accountIds.indexOf(schedule.accountId) === -1; });
     state.selectedEnvironment = state.environments.length ? state.environments[0].id : '';
     var nextPerson = state.people.find(function (person) { return person.environmentId === state.selectedEnvironment; });
     state.selectedPerson = nextPerson ? nextPerson.id : '';
@@ -318,18 +391,14 @@
   function deletePerson(personId) {
     var person = state.people.find(function (item) { return item.id === personId; });
     var accountIds = state.accounts.filter(function (account) { return account.personId === personId; }).map(function (account) { return account.id; });
+    removeAccountsAndRelatedData(accountIds);
     state.people = state.people.filter(function (item) { return item.id !== personId; });
-    state.accounts = state.accounts.filter(function (account) { return account.personId !== personId; });
-    state.transactions = state.transactions.filter(function (transaction) { return accountIds.indexOf(transaction.accountId) === -1; });
-    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return accountIds.indexOf(schedule.accountId) === -1; });
     if (state.selectedPerson === personId) { var next = state.people.find(function (item) { return item.environmentId === person.environmentId; }); state.selectedPerson = next ? next.id : ''; }
     state.selectedAccount = state.accounts.find(function (account) { return account.personId === state.selectedPerson; }) ? state.accounts.find(function (account) { return account.personId === state.selectedPerson; }).id : '';
     refreshEnvironmentStats(); save(); renderPeople();
   }
   function deleteAccount(accountId) {
-    state.accounts = state.accounts.filter(function (account) { return account.id !== accountId; });
-    state.transactions = state.transactions.filter(function (transaction) { return transaction.accountId !== accountId; });
-    state.scheduledTransactions = state.scheduledTransactions.filter(function (schedule) { return schedule.accountId !== accountId; });
+    removeAccountsAndRelatedData([accountId]);
     state.selectedAccount = state.accounts.find(function (account) { return account.personId === state.selectedPerson; }) ? state.accounts.find(function (account) { return account.personId === state.selectedPerson; }).id : '';
     refreshEnvironmentStats(); save(); renderAccounts();
   }
@@ -342,9 +411,48 @@
   }
 
   function readImage(file, fallback, done) {
-    if (!file) { done(fallback || ''); return; }
+    if (!file) { done(safeImageUrl(fallback)); return; }
+    if (!/^image\/(?:png|jpeg|gif|webp)$/i.test(file.type || '')) {
+      window.alert('El archivo seleccionado no es una imagen compatible.');
+      done(safeImageUrl(fallback));
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      window.alert('La imagen es demasiado grande. Elige una de menos de 8 MB.');
+      done(safeImageUrl(fallback));
+      return;
+    }
     var reader = new FileReader();
-    reader.onload = function () { done(reader.result); };
+    reader.onerror = function () {
+      window.alert('No se pudo leer la imagen seleccionada.');
+      done(safeImageUrl(fallback));
+    };
+    reader.onload = function () {
+      if (file.size <= 512 * 1024) { done(safeImageUrl(reader.result)); return; }
+      var image = new Image();
+      image.onerror = function () {
+        window.alert('No se pudo procesar la imagen seleccionada.');
+        done(safeImageUrl(fallback));
+      };
+      image.onload = function () {
+        var scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        var context = canvas.getContext('2d');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        var compressed = canvas.toDataURL('image/jpeg', 0.82);
+        if (compressed.length > 2.5 * 1024 * 1024) {
+          window.alert('La imagen sigue siendo demasiado grande despues de comprimirla.');
+          done(safeImageUrl(fallback));
+          return;
+        }
+        done(compressed);
+      };
+      image.src = String(reader.result || '');
+    };
     reader.readAsDataURL(file);
   }
   function openEnvironmentModal(existing) {
@@ -400,7 +508,7 @@
     var editing = Boolean(existing);
     var sourceAccount = editing ? state.accounts.find(function (account) { return account.id === existing.accountId; }) : selectedAccount();
     var item = existing || { category: 'Alimentacion', subcategory: '', type: 'expense', payment: 'Debito', amount: '', destinationId: '', beneficiary: '', description: '' };
-    var destinations = state.accounts.filter(function (account) { return account.environmentId === sourceAccount.environmentId && account.id !== sourceAccount.id; }).map(function (account) { var owner = state.people.find(function (person) { return person.id === account.personId; }); return '<option value="' + account.id + '"' + (account.id === item.destinationId ? ' selected' : '') + '>' + escapeValue(owner ? owner.name : 'Sin persona') + ' · ' + escapeValue(account.nickname) + '</option>'; }).join('');
+    var destinations = state.accounts.filter(function (account) { return account.environmentId === sourceAccount.environmentId && account.id !== sourceAccount.id; }).map(function (account) { var owner = state.people.find(function (person) { return person.id === account.personId; }); return '<option value="' + escapeValue(account.id) + '"' + (account.id === item.destinationId ? ' selected' : '') + '>' + escapeValue(owner ? owner.name : 'Sin persona') + ' · ' + escapeValue(account.nickname) + '</option>'; }).join('');
     var categories = ['Alimentacion', 'Facturas', 'Trabajo', 'Movilidad', 'Otros'];
     if (categories.indexOf(item.category) === -1) { categories.push(item.category); }
     modal(editing ? 'Editar movimiento' : 'Agregar movimiento', '<div class="fields"><div class="field"><label for="tx-category">Categoria</label><select id="tx-category">' + optionList(categories, item.category) + '</select></div><div class="field"><label for="tx-subcategory">Subcategoria</label><input id="tx-subcategory" required value="' + escapeValue(item.subcategory) + '" placeholder="Ej. Electricidad"></div><div class="field"><label for="tx-type">Tipo</label><select id="tx-type"><option value="expense"' + (item.type === 'expense' ? ' selected' : '') + '>Egreso</option><option value="income"' + (item.type === 'income' ? ' selected' : '') + '>Ingreso</option><option value="transfer"' + (item.type === 'transfer' ? ' selected' : '') + '>Transferencia</option></select></div><div class="field ' + (item.type === 'transfer' ? '' : 'hidden') + '" id="destination-field"><label for="tx-destination">Cuenta de destino</label><select id="tx-destination"><option value="">Selecciona una cuenta</option>' + destinations + '</select></div><div class="field"><label for="tx-amount">Monto</label><input id="tx-amount" min="1" required type="number" value="' + escapeValue(item.amount) + '" placeholder="0"></div><div class="field"><label for="tx-date">Fecha</label><input id="tx-date" required type="date" value="' + inputDateValue(existing) + '"></div><div class="field full"><label for="tx-payment">Tipo de pago</label><select id="tx-payment">' + optionList(['Debito', 'Credito', 'Efectivo', 'Pix'], item.payment) + '</select></div><div class="field full"><label for="tx-beneficiary">Beneficiario (opcional)</label><input id="tx-beneficiary" value="' + escapeValue(item.beneficiary) + '" placeholder="Persona o entidad"></div><div class="field full"><label for="tx-description">Descripcion (opcional)</label><textarea id="tx-description" placeholder="Nota adicional">' + escapeValue(item.description) + '</textarea></div></div>', function (form) {
@@ -515,7 +623,8 @@
   });
   document.addEventListener('submit', function (event) { if (event.target.id === 'login-form') { event.preventDefault(); localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); } });
   document.addEventListener('change', function (event) {
-    if (event.target.id === 'transaction-filter') { document.querySelectorAll('.transaction-row').forEach(function (row) { row.classList.toggle('hidden', event.target.value !== 'all' && row.dataset.kind !== event.target.value); }); }
+    if (event.target.id === 'transaction-filter') { state.transactionKind = event.target.value; save(); renderTransactions(); }
+    if (event.target.id === 'transaction-period') { state.transactionPeriod = event.target.value; save(); renderTransactions(); }
     if (event.target.id === 'account-chart-metric' || event.target.id === 'account-chart-period') {
       state.accountChart = state.accountChart || { metric: 'balance', period: 'month' };
       if (event.target.id === 'account-chart-metric') { state.accountChart.metric = event.target.value; }
