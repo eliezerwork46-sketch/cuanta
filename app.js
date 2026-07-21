@@ -10,6 +10,8 @@
   var authUser = null;
   var authScreen = 'login';
   var authNotice = '';
+  var finance = window.CuantaFinance;
+  var analysisChart = null;
 
   function activeStorageKey() {
     return remoteMode && authUser ? storageKey + '-' + authUser.id : storageKey;
@@ -54,6 +56,9 @@
       accounts: [],
       transactions: [],
       scheduledTransactions: [],
+      budgets: [],
+      savedViews: [],
+      analysis: { metric: 'expense', group: 'category', period: 'current-month', interval: 'auto', scope: 'environment', accountId: '', compare: true, chart: 'auto', selectedGroup: '' },
       demoDataRemoved: true
     };
   }
@@ -69,6 +74,9 @@
     normalized.accounts = Array.isArray(normalized.accounts) ? normalized.accounts : [];
     normalized.transactions = Array.isArray(normalized.transactions) ? normalized.transactions : [];
     normalized.scheduledTransactions = Array.isArray(normalized.scheduledTransactions) ? normalized.scheduledTransactions : [];
+    normalized.budgets = Array.isArray(normalized.budgets) ? normalized.budgets : [];
+    normalized.savedViews = Array.isArray(normalized.savedViews) ? normalized.savedViews : [];
+    normalized.analysis = Object.assign(seed().analysis, normalized.analysis && typeof normalized.analysis === 'object' ? normalized.analysis : {});
     return normalized;
   }
   var state = normalizeState(load());
@@ -229,7 +237,10 @@
       return false;
     }
   }
-  function id(prefix) { return prefix + '-' + Date.now().toString(36); }
+  function id(prefix) {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') { return window.crypto.randomUUID(); }
+    return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9);
+  }
   function selectedEnvironment() { return state.environments.find(function (item) { return item.id === state.selectedEnvironment; }); }
   function selectedPerson() { return state.people.find(function (item) { return item.id === state.selectedPerson; }); }
   function selectedAccount() { return state.accounts.find(function (item) { return item.id === state.selectedAccount; }); }
@@ -260,13 +271,19 @@
     return occurrences;
   }
   function refreshProjections() {
+    if (finance) { finance.applyBalances(state.accounts, state.transactions); }
     state.accounts.forEach(function (account) { account.future = account.current; });
     state.scheduledTransactions.filter(function (schedule) { return schedule.active !== false; }).forEach(function (schedule) {
       var account = state.accounts.find(function (item) { return item.id === schedule.accountId; });
       if (!account) { return; }
       var occurrences = scheduledOccurrences(schedule);
       var impact = (Number(schedule.amount) || 0) * occurrences.length;
-      account.future += schedule.type === 'income' ? impact : -impact;
+      if (schedule.type === 'income') { account.future += impact; }
+      else { account.future -= impact; }
+      if (schedule.type === 'transfer') {
+        var destination = state.accounts.find(function (item) { return item.id === schedule.destinationId; });
+        if (destination) { destination.future += impact; }
+      }
     });
   }
   function refreshEnvironmentStats() {
@@ -301,7 +318,7 @@
     var person = selectedPerson();
     var account = selectedAccount();
     var context = environment ? '<span class="overline">Contexto activo</span><strong>' + escapeHtml(environment.name) + '</strong><p>' + (person ? escapeHtml(person.name) : 'Elige una persona') + (account ? ' · ' + escapeHtml(account.nickname) : '') + '</p>' : '<span class="overline">Primer paso</span><strong>Crea tu espacio</strong><p>Organiza tu dinero por ambiente, persona y cuenta.</p>';
-    var nav = workflowStep('environments', '01', 'Ambientes', environment ? environment.name : 'Organiza tus espacios', true) + workflowStep('people', '02', 'Personas', person ? person.name : 'Quién administra', Boolean(environment)) + workflowStep('accounts', '03', 'Cuentas', account ? account.nickname : 'Dónde está el dinero', Boolean(person)) + workflowStep('transactions', '04', 'Movimientos', account ? 'Actividad y agenda' : 'Entradas y salidas', Boolean(account));
+    var nav = workflowStep('environments', '01', 'Ambientes', environment ? environment.name : 'Organiza tus espacios', true) + workflowStep('people', '02', 'Personas', person ? person.name : 'Quién administra', Boolean(environment)) + workflowStep('accounts', '03', 'Cuentas', account ? account.nickname : 'Dónde está el dinero', Boolean(person)) + workflowStep('transactions', '04', 'Movimientos', account ? 'Actividad y agenda' : 'Entradas y salidas', Boolean(account)) + workflowStep('analysis', '05', 'Análisis', environment ? 'Resumen y tendencias' : 'Entiende tus datos', Boolean(environment));
     return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom" aria-hidden="true"></span><span>CUANTA <span class="brand-context">· ' + escapeHtml(title) + '</span></span></div><div class="topbar-tools"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><div class="theme-switch" aria-label="Apariencia"><button class="' + (theme === 'light' ? 'active' : '') + '" type="button" data-theme="light" aria-pressed="' + (theme === 'light') + '">Claro</button><button class="' + (theme === 'dark' ? 'active' : '') + '" type="button" data-theme="dark" aria-pressed="' + (theme === 'dark') + '">Oscuro</button></div></div></div><main class="app"><aside class="app-sidebar"><span class="sidebar-label">Tu recorrido</span><nav class="workflow-nav" aria-label="Secciones principales">' + nav + '</nav><div class="sidebar-context">' + context + '</div></aside><section class="app-main"><header class="app-header"><button type="button" class="identity" data-action="profile" aria-haspopup="menu" aria-expanded="false"><span class="person-mark" aria-hidden="true"></span><span class="identity-copy"><strong>' + escapeHtml(state.user.name) + '</strong><small>Espacio financiero personal</small></span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Abrir menú de cuenta" aria-haspopup="menu" aria-expanded="false">' + escapeHtml(initials(state.user.name)) + '</button><div class="account-menu" id="account-menu" role="menu"><button type="button" data-action="profile" role="menuitem">Mi cuenta</button><button type="button" data-action="switch-user" role="menuitem">Usar otra cuenta</button><button type="button" data-action="new-user" role="menuitem">Crear una cuenta</button><button class="menu-danger" type="button" data-action="logout" role="menuitem">Cerrar sesión</button></div></header>';
   }
   function closeApp() { return '</section></main></div>'; }
@@ -373,6 +390,7 @@
     return now.getTime();
   }
   function accountEvents(account) {
+    if (finance) { return finance.accountEvents(account.id, state.transactions); }
     var events = [];
     state.transactions.forEach(function (transaction) {
       var amount = Number(transaction.amount) || 0;
@@ -477,8 +495,8 @@
       return belongsToAccount && transactionTime(item) >= periodStart && (kind === 'all' || item.type === kind);
     }).sort(function (first, second) { return transactionTime(second) - transactionTime(first); });
     var rows = entries.map(function (item) { return transactionRow(item, account.id); }).join('');
-    var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id; });
-    var scheduleRows = schedules.map(scheduledRow).join('');
+    var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id || (item.type === 'transfer' && item.destinationId === account.id); });
+    var scheduleRows = schedules.map(function (item) { return scheduledRow(item, account.id); }).join('');
     var cashFlow = entries.reduce(function (totals, item) {
       var amount = Number(item.amount) || 0;
       var incomingTransfer = item.type === 'transfer' && item.destinationId === account.id;
@@ -501,15 +519,21 @@
     var details = incomingTransfer ? (source ? source.nickname : 'Cuenta eliminada') : item.subcategory;
     return '<article class="transaction-row" data-kind="' + type + '"><span class="transaction-icon ' + type + '">' + symbol + '</span><div><h2>' + escapeHtml(category) + '</h2><p>' + escapeHtml(details) + ' · ' + escapeHtml(labelFor(item.payment)) + '</p></div><span class="date">' + escapeHtml(item.date) + '</span><span class="amount ' + type + '">' + (type === 'transfer' && !incomingTransfer ? '' : symbol + ' ') + money(item.amount) + '</span><div class="row-actions"><button class="edit-transaction" type="button" data-edit-transaction="' + escapeHtml(item.id) + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + escapeHtml(item.id) + '" aria-label="Eliminar movimiento">×</button></div></article>';
   }
-  function scheduledRow(item) {
+  function scheduledRow(item, accountId) {
     var recurrence = item.recurrence === 'weekly' ? 'Cada semana' : item.recurrence === 'monthly' ? 'Cada mes' : 'Una vez';
-    var type = item.type === 'income' ? 'income' : 'expense';
-    var symbol = type === 'income' ? '+' : '-';
+    var type = ['income', 'expense', 'transfer'].indexOf(item.type) !== -1 ? item.type : 'expense';
+    var incomingTransfer = type === 'transfer' && item.destinationId === accountId;
+    var symbol = type === 'income' || incomingTransfer ? '+' : type === 'expense' ? '-' : '>';
+    var source = incomingTransfer ? state.accounts.find(function (account) { return account.id === item.accountId; }) : null;
+    var destination = type === 'transfer' ? state.accounts.find(function (account) { return account.id === item.destinationId; }) : null;
+    var title = incomingTransfer ? 'Transferencia recibida' : item.category;
+    var detail = incomingTransfer ? (source ? source.nickname : 'Cuenta eliminada') : type === 'transfer' ? (destination ? destination.nickname : item.subcategory) : item.subcategory;
     var next = nextPendingOccurrence(item);
     var status = item.active === false ? 'Pausado' : next ? (next.overdue ? 'Vencido: ' : 'Próximo: ') + next.key : item.appliedDates && item.appliedDates.length ? 'Realizado' : 'Omitido';
     var safeId = escapeHtml(item.id);
     var lifecycle = item.active === false ? '<button class="schedule-apply" type="button" data-toggle-schedule="' + safeId + '">Reanudar</button>' : next ? '<button class="schedule-apply" type="button" data-apply-schedule="' + safeId + '">Registrar</button><button class="edit-transaction" type="button" data-skip-schedule="' + safeId + '">Omitir</button><button class="edit-transaction" type="button" data-toggle-schedule="' + safeId + '">Pausar</button>' : '';
-    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + escapeHtml(item.category) + '</h2><p>' + escapeHtml(item.subcategory) + ' · ' + recurrence + ' · ' + escapeHtml(status) + '</p></div><span class="amount ' + type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="row-actions">' + lifecycle + '<button class="edit-transaction" type="button" data-edit-schedule="' + safeId + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + safeId + '" aria-label="Eliminar movimiento programado">×</button></div></article>';
+    var actions = incomingTransfer ? '' : lifecycle + '<button class="edit-transaction" type="button" data-edit-schedule="' + safeId + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + safeId + '" aria-label="Eliminar movimiento programado">×</button>';
+    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + escapeHtml(title) + '</h2><p>' + escapeHtml(detail) + ' · ' + recurrence + ' · ' + escapeHtml(status) + '</p></div><span class="amount ' + type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="row-actions">' + actions + '</div></article>';
   }
   function nextPendingOccurrence(schedule) {
     if (schedule.active === false) { return null; }
@@ -733,13 +757,18 @@
       type.addEventListener('change', function () { var transfer = type.value === 'transfer'; destination.classList.toggle('hidden', !transfer); destinationSelect.required = transfer; });
       form.addEventListener('submit', function (event) {
         event.preventDefault();
-        if (existing) { applyTransactionImpact(existing, -1); }
+        var original = existing ? Object.assign({}, existing) : null;
         var dateInput = form.querySelector('#tx-date').value;
         var transaction = existing || { id: id('tx'), accountId: sourceAccount.id, createdAt: Date.now() };
         transaction.type = type.value; transaction.amount = Number(form.querySelector('#tx-amount').value); transaction.payment = form.querySelector('#tx-payment').value; transaction.destinationId = transaction.type === 'transfer' ? destinationSelect.value : ''; transaction.category = transaction.type === 'transfer' ? 'Transferencia' : form.querySelector('#tx-category').value; transaction.subcategory = form.querySelector('#tx-subcategory').value; transaction.date = dateInput; transaction.occurredAt = new Date(dateInput + 'T12:00:00').getTime(); transaction.beneficiary = form.querySelector('#tx-beneficiary').value; transaction.description = form.querySelector('#tx-description').value;
         if (transaction.type === 'transfer') { var target = state.accounts.find(function (account) { return account.id === transaction.destinationId; }); if (target) { transaction.subcategory = target.nickname; } }
+        var validation = finance ? finance.validateTransfer(transaction, state.accounts) : { valid: true };
+        if (!validation.valid) {
+          if (existing && original) { Object.assign(existing, original); }
+          window.alert(validation.reason);
+          return;
+        }
         if (!existing) { state.transactions.unshift(transaction); }
-        applyTransactionImpact(transaction, 1);
         refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
       });
     });
@@ -747,14 +776,26 @@
 
   function openScheduledModal(existing) {
     var editing = Boolean(existing);
-    var item = existing || { category: 'Facturas', subcategory: '', type: 'expense', amount: '', date: todayInputValue(), recurrence: 'none', payment: 'Debito', beneficiary: '', description: '', active: true };
+    var sourceAccount = editing ? state.accounts.find(function (account) { return account.id === existing.accountId; }) : selectedAccount();
+    var item = existing || { category: 'Facturas', subcategory: '', type: 'expense', amount: '', date: todayInputValue(), recurrence: 'none', payment: 'Debito', destinationId: '', beneficiary: '', description: '', active: true };
+    var destinations = state.accounts.filter(function (account) { return account.environmentId === sourceAccount.environmentId && account.id !== sourceAccount.id; }).map(function (account) { var owner = state.people.find(function (person) { return person.id === account.personId; }); return '<option value="' + escapeValue(account.id) + '"' + (account.id === item.destinationId ? ' selected' : '') + '>' + escapeValue(owner ? owner.name : 'Sin persona') + ' · ' + escapeValue(account.nickname) + '</option>'; }).join('');
     var categories = ['Alimentacion', 'Facturas', 'Trabajo', 'Movilidad', 'Otros'];
     if (categories.indexOf(item.category) === -1) { categories.push(item.category); }
-    modal(editing ? 'Editar movimiento programado' : 'Programar movimiento', '<div class="fields"><div class="field"><label for="schedule-category">Categoria</label><select id="schedule-category">' + optionList(categories, item.category) + '</select></div><div class="field"><label for="schedule-subcategory">Subcategoria</label><input id="schedule-subcategory" required value="' + escapeValue(item.subcategory) + '" placeholder="Ej. Electricidad"></div><div class="field"><label for="schedule-type">Tipo</label><select id="schedule-type"><option value="expense"' + (item.type === 'expense' ? ' selected' : '') + '>Egreso</option><option value="income"' + (item.type === 'income' ? ' selected' : '') + '>Ingreso</option></select></div><div class="field"><label for="schedule-amount">Monto</label><input id="schedule-amount" min="1" required type="number" value="' + escapeValue(item.amount) + '" placeholder="0"></div><div class="field"><label for="schedule-date">Primera fecha</label><input id="schedule-date" required type="date" value="' + escapeValue(item.date || todayInputValue()) + '"></div><div class="field"><label for="schedule-recurrence">Repetir</label><select id="schedule-recurrence"><option value="none"' + (item.recurrence === 'none' ? ' selected' : '') + '>Una vez</option><option value="weekly"' + (item.recurrence === 'weekly' ? ' selected' : '') + '>Cada semana</option><option value="monthly"' + (item.recurrence === 'monthly' ? ' selected' : '') + '>Cada mes</option></select></div><div class="field full"><label for="schedule-payment">Tipo de pago</label><select id="schedule-payment">' + optionList(['Debito', 'Credito', 'Efectivo', 'Pix'], item.payment) + '</select></div><div class="field full"><label for="schedule-beneficiary">Beneficiario (opcional)</label><input id="schedule-beneficiary" value="' + escapeValue(item.beneficiary) + '" placeholder="Persona o entidad"></div><div class="field full"><label for="schedule-description">Descripcion (opcional)</label><textarea id="schedule-description" placeholder="Nota adicional">' + escapeValue(item.description) + '</textarea></div></div>', function (form) {
+    modal(editing ? 'Editar movimiento programado' : 'Programar movimiento', '<div class="fields"><div class="field"><label for="schedule-category">Categoria</label><select id="schedule-category">' + optionList(categories, item.category) + '</select></div><div class="field"><label for="schedule-subcategory">Subcategoria</label><input id="schedule-subcategory" required value="' + escapeValue(item.subcategory) + '" placeholder="Ej. Electricidad"></div><div class="field"><label for="schedule-type">Tipo</label><select id="schedule-type"><option value="expense"' + (item.type === 'expense' ? ' selected' : '') + '>Egreso</option><option value="income"' + (item.type === 'income' ? ' selected' : '') + '>Ingreso</option><option value="transfer"' + (item.type === 'transfer' ? ' selected' : '') + '>Transferencia</option></select></div><div class="field ' + (item.type === 'transfer' ? '' : 'hidden') + '" id="schedule-destination-field"><label for="schedule-destination">Cuenta de destino</label><select id="schedule-destination"><option value="">Selecciona una cuenta</option>' + destinations + '</select></div><div class="field"><label for="schedule-amount">Monto</label><input id="schedule-amount" min="1" required type="number" value="' + escapeValue(item.amount) + '" placeholder="0"></div><div class="field"><label for="schedule-date">Primera fecha</label><input id="schedule-date" required type="date" value="' + escapeValue(item.date || todayInputValue()) + '"></div><div class="field"><label for="schedule-recurrence">Repetir</label><select id="schedule-recurrence"><option value="none"' + (item.recurrence === 'none' ? ' selected' : '') + '>Una vez</option><option value="weekly"' + (item.recurrence === 'weekly' ? ' selected' : '') + '>Cada semana</option><option value="monthly"' + (item.recurrence === 'monthly' ? ' selected' : '') + '>Cada mes</option></select></div><div class="field full"><label for="schedule-payment">Tipo de pago</label><select id="schedule-payment">' + optionList(['Debito', 'Credito', 'Efectivo', 'Pix'], item.payment) + '</select></div><div class="field full"><label for="schedule-beneficiary">Beneficiario (opcional)</label><input id="schedule-beneficiary" value="' + escapeValue(item.beneficiary) + '" placeholder="Persona o entidad"></div><div class="field full"><label for="schedule-description">Descripcion (opcional)</label><textarea id="schedule-description" placeholder="Nota adicional">' + escapeValue(item.description) + '</textarea></div></div>', function (form) {
+      var type = form.querySelector('#schedule-type');
+      var destinationField = form.querySelector('#schedule-destination-field');
+      var destinationSelect = form.querySelector('#schedule-destination');
+      function updateDestination() { var transfer = type.value === 'transfer'; destinationField.classList.toggle('hidden', !transfer); destinationSelect.required = transfer; }
+      type.addEventListener('change', updateDestination);
+      updateDestination();
       form.addEventListener('submit', function (event) {
         event.preventDefault();
-        var schedule = existing || { id: id('schedule'), accountId: selectedAccount().id, active: true, appliedDates: [], skippedDates: [], createdAt: Date.now() };
-        schedule.category = form.querySelector('#schedule-category').value; schedule.subcategory = form.querySelector('#schedule-subcategory').value; schedule.type = form.querySelector('#schedule-type').value; schedule.amount = Number(form.querySelector('#schedule-amount').value); schedule.date = form.querySelector('#schedule-date').value; schedule.recurrence = form.querySelector('#schedule-recurrence').value; schedule.payment = form.querySelector('#schedule-payment').value; schedule.beneficiary = form.querySelector('#schedule-beneficiary').value; schedule.description = form.querySelector('#schedule-description').value;
+        var original = existing ? Object.assign({}, existing) : null;
+        var schedule = existing || { id: id('schedule'), accountId: sourceAccount.id, active: true, appliedDates: [], skippedDates: [], occurrenceIds: {}, createdAt: Date.now() };
+        schedule.type = type.value; schedule.amount = Number(form.querySelector('#schedule-amount').value); schedule.date = form.querySelector('#schedule-date').value; schedule.recurrence = form.querySelector('#schedule-recurrence').value; schedule.payment = form.querySelector('#schedule-payment').value; schedule.destinationId = schedule.type === 'transfer' ? destinationSelect.value : ''; schedule.category = schedule.type === 'transfer' ? 'Transferencia' : form.querySelector('#schedule-category').value; schedule.subcategory = form.querySelector('#schedule-subcategory').value; schedule.beneficiary = form.querySelector('#schedule-beneficiary').value; schedule.description = form.querySelector('#schedule-description').value;
+        if (schedule.type === 'transfer') { var target = state.accounts.find(function (account) { return account.id === schedule.destinationId; }); if (target) { schedule.subcategory = target.nickname; } }
+        var validation = finance ? finance.validateTransfer(schedule, state.accounts) : { valid: true };
+        if (!validation.valid) { if (existing && original) { Object.assign(existing, original); } window.alert(validation.reason); return; }
         if (!existing) { state.scheduledTransactions.push(schedule); }
         refreshEnvironmentStats(); save(); closeModal(); renderTransactions();
       });
@@ -768,11 +809,13 @@
     var schedule = state.scheduledTransactions.find(function (item) { return item.id === scheduleId; });
     var next = schedule ? nextPendingOccurrence(schedule) : null;
     if (!schedule || !next) { return; }
-    var transaction = { id: id('tx'), accountId: schedule.accountId, category: schedule.category, subcategory: schedule.subcategory, type: schedule.type, payment: schedule.payment, amount: schedule.amount, date: next.key, occurredAt: next.date.getTime(), createdAt: Date.now(), destinationId: '', beneficiary: schedule.beneficiary, description: schedule.description };
+    schedule.occurrenceIds = schedule.occurrenceIds || {};
+    var occurrenceId = schedule.occurrenceIds[next.key] || id('occ');
+    schedule.occurrenceIds[next.key] = occurrenceId;
+    var transaction = { id: id('tx'), accountId: schedule.accountId, category: schedule.type === 'transfer' ? 'Transferencia' : schedule.category, subcategory: schedule.subcategory, type: schedule.type, payment: schedule.payment, amount: schedule.amount, date: next.key, occurredAt: next.date.getTime(), createdAt: Date.now(), destinationId: schedule.type === 'transfer' ? schedule.destinationId : '', scheduleOccurrenceId: occurrenceId, beneficiary: schedule.beneficiary, description: schedule.description };
     schedule.appliedDates = schedule.appliedDates || [];
     schedule.appliedDates.push(next.key);
     state.transactions.unshift(transaction);
-    applyTransactionImpact(transaction, 1);
     refreshEnvironmentStats(); save(); renderTransactions();
   }
   function skipScheduled(scheduleId) {
@@ -780,6 +823,8 @@
     var next = schedule ? nextPendingOccurrence(schedule) : null;
     if (!schedule || !next) { return; }
     schedule.skippedDates = schedule.skippedDates || [];
+    schedule.occurrenceIds = schedule.occurrenceIds || {};
+    schedule.occurrenceIds[next.key] = schedule.occurrenceIds[next.key] || id('occ');
     schedule.skippedDates.push(next.key);
     refreshEnvironmentStats(); save(); renderTransactions();
   }
@@ -788,6 +833,143 @@
     if (!schedule) { return; }
     schedule.active = schedule.active === false;
     refreshEnvironmentStats(); save(); renderTransactions();
+  }
+
+  function analysisAccounts() {
+    var environment = selectedEnvironment();
+    if (!environment) { return []; }
+    var accounts = state.accounts.filter(function (account) { return account.environmentId === environment.id; });
+    if (state.analysis.scope === 'person') {
+      var personId = state.analysis.personId || state.selectedPerson;
+      return accounts.filter(function (account) { return account.personId === personId; });
+    }
+    if (state.analysis.scope === 'account') {
+      var accountId = state.analysis.accountId || state.selectedAccount;
+      return accounts.filter(function (account) { return account.id === accountId; });
+    }
+    return accounts;
+  }
+  function analysisRange() {
+    return finance.periodRange(state.analysis.period, new Date(), state.analysis.customFrom, state.analysis.customTo);
+  }
+  function analysisMetricValue(transaction, accountIds, metric) {
+    var effect = finance.scopedEffect(transaction, accountIds);
+    if (metric === 'income') { return effect.income; }
+    if (metric === 'expense' || metric === 'budget') { return effect.expense; }
+    if (metric === 'transfers') { return effect.transferIn - effect.transferOut; }
+    return effect.net;
+  }
+  function analysisGroupLabel(transaction, group) {
+    var account = state.accounts.find(function (item) { return item.id === transaction.accountId; });
+    if (group === 'account') { return account ? account.nickname : 'Cuenta eliminada'; }
+    if (group === 'person') { var person = account ? state.people.find(function (item) { return item.id === account.personId; }) : null; return person ? person.name : 'Sin persona'; }
+    if (group === 'beneficiary') { return transaction.beneficiary || 'Sin beneficiario'; }
+    if (group === 'payment') { return labelFor(transaction.payment) || 'Sin método'; }
+    return transaction.category || 'Sin categoría';
+  }
+  function analysisBreakdown(accountIds, range) {
+    var grouped = {};
+    state.transactions.forEach(function (transaction) {
+      var time = finance.transactionTime(transaction);
+      if (time < range.from || time > range.to) { return; }
+      var value = analysisMetricValue(transaction, accountIds, state.analysis.metric);
+      if (!value) { return; }
+      var label = analysisGroupLabel(transaction, state.analysis.group);
+      grouped[label] = (grouped[label] || 0) + value;
+    });
+    return Object.keys(grouped).map(function (label) { return { label: label, value: grouped[label] }; }).sort(function (a, b) { return Math.abs(b.value) - Math.abs(a.value); });
+  }
+  function analysisSeries(accountIds, range) {
+    var interval = state.analysis.interval === 'auto' ? finance.recommendedInterval(range) : state.analysis.interval;
+    var buckets = {};
+    state.transactions.forEach(function (transaction) {
+      var time = finance.transactionTime(transaction);
+      if (time < range.from || time > range.to) { return; }
+      var value = analysisMetricValue(transaction, accountIds, state.analysis.metric);
+      if (!value) { return; }
+      var key = finance.intervalKey(time, interval);
+      buckets[key] = (buckets[key] || 0) + value;
+    });
+    var keys = Object.keys(buckets).sort();
+    if (state.analysis.metric === 'balance') {
+      var initial = analysisAccounts().reduce(function (total, account) { return total + Number(account.initial || 0); }, 0);
+      state.transactions.forEach(function (transaction) {
+        if (finance.transactionTime(transaction) < range.from) { initial += finance.scopedEffect(transaction, accountIds).net; }
+      });
+      var running = initial;
+      return keys.map(function (key) { running += buckets[key]; return { label: key, value: running }; });
+    }
+    return keys.map(function (key) { return { label: key, value: buckets[key] }; });
+  }
+  function analysisTransactions(accountIds, range) {
+    return state.transactions.filter(function (transaction) {
+      var time = finance.transactionTime(transaction);
+      if (time < range.from || time > range.to) { return false; }
+      if (state.analysis.selectedGroup && analysisGroupLabel(transaction, state.analysis.group) !== state.analysis.selectedGroup) { return false; }
+      return analysisMetricValue(transaction, accountIds, state.analysis.metric) !== 0;
+    }).sort(function (a, b) { return finance.transactionTime(b) - finance.transactionTime(a); });
+  }
+  function comparisonText(current, previous) {
+    if (!previous) { return current ? 'Sin base comparable' : 'Sin actividad'; }
+    var change = ((current - previous) / Math.abs(previous)) * 100;
+    return (change >= 0 ? '+' : '') + change.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + '% vs. periodo anterior';
+  }
+  function budgetRows(accountIds, range) {
+    var environment = selectedEnvironment();
+    if (!environment) { return []; }
+    return state.budgets.filter(function (budget) { return budget.environmentId === environment.id; }).map(function (budget) {
+      var spent = state.transactions.reduce(function (total, transaction) {
+        var time = finance.transactionTime(transaction);
+        if (time < range.from || time > range.to || transaction.category !== budget.category) { return total; }
+        return total + finance.scopedEffect(transaction, accountIds).expense;
+      }, 0);
+      return { budget: budget, spent: spent, percent: budget.amount ? Math.round(spent / budget.amount * 100) : 0 };
+    }).sort(function (a, b) { return b.percent - a.percent; });
+  }
+  function renderAnalysisChart(accountIds, range, breakdown) {
+    if (analysisChart) { analysisChart.destroy(); analysisChart = null; }
+    var canvas = document.getElementById('analysis-chart');
+    if (!canvas || !window.Chart) { return; }
+    var requested = state.analysis.chart;
+    var chartType = requested === 'auto' ? (state.analysis.metric === 'balance' || state.analysis.metric === 'net' ? 'line' : 'doughnut') : requested;
+    var source = chartType === 'line' ? analysisSeries(accountIds, range) : breakdown.slice(0, 10);
+    var labels = source.map(function (item) { return item.label; });
+    var colors = ['#7248e8', '#2a9d8f', '#ee6c4d', '#e9c46a', '#4b7bec', '#9b5de5', '#00b4d8', '#f15bb5', '#43aa8b', '#f8961e'];
+    analysisChart = new window.Chart(canvas, {
+      type: chartType,
+      data: { labels: labels, datasets: [{ label: 'Valor', data: source.map(function (item) { return item.value; }), borderColor: '#7248e8', backgroundColor: chartType === 'line' ? 'rgba(114,72,232,.14)' : colors, fill: chartType === 'line', tension: 0.3, borderWidth: 2 }] },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { intersect: false, mode: 'index' }, plugins: { legend: { display: chartType === 'doughnut', position: 'bottom' }, tooltip: { callbacks: { label: function (context) { return context.label + ': ' + money(context.raw); } } } }, scales: chartType === 'doughnut' ? {} : { y: { beginAtZero: state.analysis.metric !== 'balance', ticks: { callback: function (value) { return money(value); } } } }, onClick: function (event, elements) { if (!elements.length || chartType === 'line') { return; } state.analysis.selectedGroup = labels[elements[0].index]; save(); renderAnalysis(); } }
+    });
+  }
+  function renderAnalysis() {
+    var environment = selectedEnvironment();
+    if (!environment) { view = 'environments'; render(); return; }
+    var accounts = analysisAccounts();
+    var accountIds = new Set(accounts.map(function (account) { return account.id; }));
+    var range = analysisRange();
+    var priorRange = finance.previousRange(range);
+    var summary = finance.summarize(state.transactions, accountIds, range);
+    var prior = finance.summarize(state.transactions, accountIds, priorRange);
+    var breakdown = analysisBreakdown(accountIds, range);
+    var rows = analysisTransactions(accountIds, range);
+    var budgets = budgetRows(accountIds, range);
+    var personOptions = state.people.filter(function (person) { return person.environmentId === environment.id; }).map(function (person) { return '<option value="' + escapeValue(person.id) + '"' + ((state.analysis.personId || state.selectedPerson) === person.id ? ' selected' : '') + '>' + escapeHtml(person.name) + '</option>'; }).join('');
+    var accountOptions = state.accounts.filter(function (account) { return account.environmentId === environment.id; }).map(function (account) { return '<option value="' + escapeValue(account.id) + '"' + ((state.analysis.accountId || state.selectedAccount) === account.id ? ' selected' : '') + '>' + escapeHtml(account.nickname) + '</option>'; }).join('');
+    var saved = state.savedViews.map(function (item) { return '<button class="saved-view" type="button" data-apply-view="' + escapeHtml(item.id) + '">' + escapeHtml(item.name) + '</button>'; }).join('');
+    var budgetContent = budgets.length ? budgets.map(function (item) { return '<article class="budget-row"><div><strong>' + escapeHtml(item.budget.category) + '</strong><small>' + money(item.spent) + ' de ' + money(item.budget.amount) + '</small></div><div class="budget-progress"><span style="width:' + Math.min(100, item.percent) + '%"></span></div><strong class="' + (item.percent > 100 ? 'negative-text' : '') + '">' + item.percent + '%</strong><button class="edit-transaction" type="button" data-edit-budget="' + escapeHtml(item.budget.id) + '">Editar</button></article>'; }).join('') : '<p class="empty-inline">Aún no definiste presupuestos para este ambiente.</p>';
+    var detailRows = rows.slice(0, 50).map(function (transaction) { var value = analysisMetricValue(transaction, accountIds, state.analysis.metric); return '<article class="analysis-detail-row"><div><strong>' + escapeHtml(transaction.category) + '</strong><small>' + escapeHtml(transaction.subcategory || transaction.beneficiary || labelFor(transaction.payment)) + '</small></div><span>' + escapeHtml(transaction.date) + '</span><strong class="' + (value < 0 ? 'negative-text' : '') + '">' + (value > 0 ? '+' : '') + money(value) + '</strong><button class="edit-transaction" type="button" data-edit-transaction="' + escapeHtml(transaction.id) + '">Editar</button></article>'; }).join('') || '<p class="empty-inline">No hay movimientos para esta combinación de filtros.</p>';
+    var breakdownRows = breakdown.slice(0, 8).map(function (item) { return '<button class="breakdown-row' + (state.analysis.selectedGroup === item.label ? ' active' : '') + '" type="button" data-analysis-group="' + escapeHtml(item.label) + '"><span>' + escapeHtml(item.label) + '</span><strong>' + money(item.value) + '</strong></button>'; }).join('') || '<p class="empty-inline">No hay datos agrupados en este periodo.</p>';
+    var customFields = state.analysis.period === 'custom' ? '<div class="filter"><label for="analysis-from">Desde</label><input id="analysis-from" type="date" value="' + escapeValue(state.analysis.customFrom || todayInputValue()) + '"></div><div class="filter"><label for="analysis-to">Hasta</label><input id="analysis-to" type="date" value="' + escapeValue(state.analysis.customTo || todayInputValue()) + '"></div>' : '';
+    var selectedChip = state.analysis.selectedGroup ? '<button class="filter-chip" type="button" data-action="clear-analysis-group">' + escapeHtml(state.analysis.selectedGroup) + ' ×</button>' : '';
+    app.innerHTML = header('ANÁLISIS') + '<section class="view analysis-view"><p class="breadcrumb"><button data-view="environments">Ambientes</button><span class="breadcrumb-separator">/</span><strong>' + escapeHtml(environment.name) + ' · Análisis</strong></p><div class="heading-row"><div class="heading-copy"><span class="eyebrow">Centro de decisiones</span><h1>Entiende qué está moviendo tu dinero</h1><p class="lead">Cambia periodo, alcance, métrica y agrupación. Las transferencias internas nunca inflan ingresos ni gastos.</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-budget">+ Presupuesto</button><button class="action" type="button" data-action="save-analysis-view">Guardar vista</button></div></div><div class="saved-views">' + saved + selectedChip + '</div><section class="analysis-filters"><div class="filter"><label for="analysis-period">Periodo</label><select id="analysis-period"><option value="current-month"' + (state.analysis.period === 'current-month' ? ' selected' : '') + '>Mes actual</option><option value="previous-month"' + (state.analysis.period === 'previous-month' ? ' selected' : '') + '>Mes pasado</option><option value="quarter"' + (state.analysis.period === 'quarter' ? ' selected' : '') + '>Trimestre</option><option value="semester"' + (state.analysis.period === 'semester' ? ' selected' : '') + '>Semestre</option><option value="year"' + (state.analysis.period === 'year' ? ' selected' : '') + '>Año</option><option value="custom"' + (state.analysis.period === 'custom' ? ' selected' : '') + '>Personalizado</option></select></div>' + customFields + '<div class="filter"><label for="analysis-scope">Alcance</label><select id="analysis-scope"><option value="environment"' + (state.analysis.scope === 'environment' ? ' selected' : '') + '>Ambiente</option><option value="person"' + (state.analysis.scope === 'person' ? ' selected' : '') + '>Persona</option><option value="account"' + (state.analysis.scope === 'account' ? ' selected' : '') + '>Cuenta</option></select></div>' + (state.analysis.scope === 'person' ? '<div class="filter"><label for="analysis-person">Persona</label><select id="analysis-person">' + personOptions + '</select></div>' : '') + (state.analysis.scope === 'account' ? '<div class="filter"><label for="analysis-account">Cuenta</label><select id="analysis-account">' + accountOptions + '</select></div>' : '') + '<div class="filter"><label for="analysis-metric">Métrica</label><select id="analysis-metric"><option value="expense"' + (state.analysis.metric === 'expense' ? ' selected' : '') + '>Gastos</option><option value="income"' + (state.analysis.metric === 'income' ? ' selected' : '') + '>Ingresos</option><option value="net"' + (state.analysis.metric === 'net' ? ' selected' : '') + '>Flujo neto</option><option value="balance"' + (state.analysis.metric === 'balance' ? ' selected' : '') + '>Saldo</option><option value="transfers"' + (state.analysis.metric === 'transfers' ? ' selected' : '') + '>Transferencias externas al alcance</option></select></div><div class="filter"><label for="analysis-grouping">Agrupar</label><select id="analysis-grouping"><option value="category"' + (state.analysis.group === 'category' ? ' selected' : '') + '>Categoría</option><option value="account"' + (state.analysis.group === 'account' ? ' selected' : '') + '>Cuenta</option><option value="person"' + (state.analysis.group === 'person' ? ' selected' : '') + '>Persona</option><option value="beneficiary"' + (state.analysis.group === 'beneficiary' ? ' selected' : '') + '>Beneficiario</option><option value="payment"' + (state.analysis.group === 'payment' ? ' selected' : '') + '>Forma de pago</option></select></div><div class="filter"><label for="analysis-interval">Intervalo</label><select id="analysis-interval"><option value="auto"' + (state.analysis.interval === 'auto' ? ' selected' : '') + '>Automático</option><option value="day"' + (state.analysis.interval === 'day' ? ' selected' : '') + '>Día</option><option value="week"' + (state.analysis.interval === 'week' ? ' selected' : '') + '>Semana</option><option value="month"' + (state.analysis.interval === 'month' ? ' selected' : '') + '>Mes</option><option value="quarter"' + (state.analysis.interval === 'quarter' ? ' selected' : '') + '>Trimestre</option></select></div><div class="filter"><label for="analysis-chart-type">Gráfico</label><select id="analysis-chart-type"><option value="auto"' + (state.analysis.chart === 'auto' ? ' selected' : '') + '>Recomendado</option><option value="bar"' + (state.analysis.chart === 'bar' ? ' selected' : '') + '>Barras</option><option value="line"' + (state.analysis.chart === 'line' ? ' selected' : '') + '>Línea</option><option value="doughnut"' + (state.analysis.chart === 'doughnut' ? ' selected' : '') + '>Pastel</option></select></div></section><div class="analysis-kpis"><article class="stat positive"><span class="stat-label">Ingresos</span><strong class="stat-value">' + money(summary.income) + '</strong><span class="stat-context">' + comparisonText(summary.income, prior.income) + '</span></article><article class="stat attention"><span class="stat-label">Gastos</span><strong class="stat-value">' + money(summary.expense) + '</strong><span class="stat-context">' + comparisonText(summary.expense, prior.expense) + '</span></article><article class="stat"><span class="stat-label">Flujo neto</span><strong class="stat-value">' + (summary.net >= 0 ? '+' : '') + money(summary.net) + '</strong><span class="stat-context">' + summary.count + ' movimientos en el alcance</span></article><article class="stat"><span class="stat-label">Transferencias</span><strong class="stat-value">' + money(summary.transferIn) + ' / ' + money(summary.transferOut) + '</strong><span class="stat-context">Entradas / salidas del alcance</span></article></div><div class="analysis-grid"><section class="analysis-card chart-card"><div class="section-heading"><div class="section-heading-copy"><h2>Visualización</h2><p>Haz clic en una porción o barra para ver su detalle.</p></div></div><div class="chart-stage"><canvas id="analysis-chart"></canvas></div></section><section class="analysis-card breakdown-card"><div class="section-heading-copy"><h2>Desglose</h2><p>Principales grupos por valor.</p></div><div class="breakdown-list">' + breakdownRows + '</div></section></div><section class="analysis-card"><div class="section-heading"><div class="section-heading-copy"><h2>Presupuestos</h2><p>Avance por categoría dentro del periodo visible.</p></div><button class="ghost" type="button" data-action="add-budget">+ Definir</button></div><div class="budget-list">' + budgetContent + '</div></section><section class="analysis-card"><div class="section-heading-copy"><h2>Detalle auditable</h2><p>Los movimientos detrás de la visualización actual.</p></div><div class="analysis-detail">' + detailRows + '</div></section></section>' + closeApp();
+    window.requestAnimationFrame(function () { renderAnalysisChart(accountIds, range, breakdown); });
+  }
+  function openSavedViewModal() {
+    modal('Guardar vista de análisis', '<div class="fields"><div class="field full"><label for="saved-view-name">Nombre</label><input id="saved-view-name" required maxlength="80" placeholder="Ej. Gastos trimestrales por categoría"></div></div>', function (form) { form.addEventListener('submit', function (event) { event.preventDefault(); state.savedViews.push({ id: id('view'), name: form.querySelector('#saved-view-name').value.trim(), config: Object.assign({}, state.analysis), createdAt: Date.now() }); save(); closeModal(); renderAnalysis(); }); });
+  }
+  function openBudgetModal(existing) {
+    var item = existing || { category: 'Alimentacion', amount: '', periodKind: 'monthly', startsOn: new Date().getFullYear() + '-' + String(new Date().getMonth() + 1).padStart(2, '0') + '-01' };
+    modal(existing ? 'Editar presupuesto' : 'Nuevo presupuesto', '<div class="fields"><div class="field"><label for="budget-category">Categoría</label><input id="budget-category" required maxlength="80" value="' + escapeValue(item.category) + '"></div><div class="field"><label for="budget-amount">Límite</label><input id="budget-amount" type="number" min="1" required value="' + escapeValue(item.amount) + '"></div><div class="field"><label for="budget-period">Frecuencia</label><select id="budget-period"><option value="monthly"' + (item.periodKind === 'monthly' ? ' selected' : '') + '>Mensual</option><option value="annual"' + (item.periodKind === 'annual' ? ' selected' : '') + '>Anual</option></select></div><div class="field"><label for="budget-start">Desde</label><input id="budget-start" type="date" required value="' + escapeValue(item.startsOn) + '"></div></div>', function (form) { form.addEventListener('submit', function (event) { event.preventDefault(); var budget = existing || { id: id('budget'), environmentId: state.selectedEnvironment }; budget.category = form.querySelector('#budget-category').value.trim(); budget.amount = Number(form.querySelector('#budget-amount').value); budget.periodKind = form.querySelector('#budget-period').value; budget.startsOn = form.querySelector('#budget-start').value; if (!existing) { state.budgets.push(budget); } save(); closeModal(); renderAnalysis(); }); });
   }
 
   function applyTheme() {
@@ -802,10 +984,11 @@
     if (view === 'people') { renderPeople(); return; }
     if (view === 'accounts') { renderAccounts(); return; }
     if (view === 'transactions') { renderTransactions(); }
+    if (view === 'analysis') { renderAnalysis(); }
   }
 
   document.addEventListener('click', function (event) {
-    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-apply-schedule], [data-skip-schedule], [data-toggle-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-theme]');
+    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-apply-schedule], [data-skip-schedule], [data-toggle-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-apply-view], [data-analysis-group], [data-edit-budget], [data-theme]');
     var openMenu = document.getElementById('account-menu');
     if (!target) {
       if (openMenu) { openMenu.classList.remove('open'); }
@@ -821,6 +1004,9 @@
     if (target.dataset.editAccount) { openAccountModal(state.accounts.find(function (item) { return item.id === target.dataset.editAccount; })); return; }
     if (target.dataset.editTransaction) { openTransactionModal(state.transactions.find(function (item) { return item.id === target.dataset.editTransaction; })); return; }
     if (target.dataset.editSchedule) { openScheduledModal(state.scheduledTransactions.find(function (item) { return item.id === target.dataset.editSchedule; })); return; }
+    if (target.dataset.editBudget) { openBudgetModal(state.budgets.find(function (item) { return item.id === target.dataset.editBudget; })); return; }
+    if (target.dataset.applyView) { var savedView = state.savedViews.find(function (item) { return item.id === target.dataset.applyView; }); if (savedView) { state.analysis = Object.assign({}, state.analysis, savedView.config, { selectedGroup: '' }); save(); renderAnalysis(); } return; }
+    if (target.dataset.analysisGroup) { state.analysis.selectedGroup = state.analysis.selectedGroup === target.dataset.analysisGroup ? '' : target.dataset.analysisGroup; save(); renderAnalysis(); return; }
     if (target.dataset.applySchedule) { applyScheduled(target.dataset.applySchedule); return; }
     if (target.dataset.skipSchedule) { skipScheduled(target.dataset.skipSchedule); return; }
     if (target.dataset.toggleSchedule) { toggleScheduled(target.dataset.toggleSchedule); return; }
@@ -856,6 +1042,9 @@
     if (action === 'open-transactions') { view = 'transactions'; render(); }
     if (action === 'add-transaction') { openTransactionModal(); }
     if (action === 'add-scheduled') { openScheduledModal(); }
+    if (action === 'save-analysis-view') { openSavedViewModal(); }
+    if (action === 'add-budget') { openBudgetModal(); }
+    if (action === 'clear-analysis-group') { state.analysis.selectedGroup = ''; save(); renderAnalysis(); }
   });
   document.addEventListener('submit', function (event) {
     if (event.target.id !== 'login-form') { return; }
@@ -887,6 +1076,19 @@
       if (event.target.id === 'account-chart-period') { state.accountChart.period = event.target.value; }
       save(); renderAccounts();
     }
+    var analysisControls = {
+      'analysis-period': 'period',
+      'analysis-scope': 'scope',
+      'analysis-person': 'personId',
+      'analysis-account': 'accountId',
+      'analysis-metric': 'metric',
+      'analysis-grouping': 'group',
+      'analysis-interval': 'interval',
+      'analysis-chart-type': 'chart',
+      'analysis-from': 'customFrom',
+      'analysis-to': 'customTo'
+    };
+    if (analysisControls[event.target.id]) { state.analysis[analysisControls[event.target.id]] = event.target.value; state.analysis.selectedGroup = ''; save(); renderAnalysis(); }
   });
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') { return; }

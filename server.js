@@ -73,9 +73,10 @@ database.exec(`
   create table if not exists scheduled_transactions (
     id text primary key,
     account_id text not null references accounts(id) on delete cascade,
+    destination_id text references accounts(id) on delete restrict,
     category text not null,
     subcategory text not null default '',
-    type text not null check (type in ('income', 'expense')),
+    type text not null check (type in ('income', 'expense', 'transfer')),
     amount real not null check (amount > 0),
     start_date text not null,
     recurrence text not null check (recurrence in ('none', 'weekly', 'monthly')),
@@ -96,13 +97,46 @@ database.exec(`
   create index if not exists schedules_account_idx on scheduled_transactions(account_id);
 `);
 
+const scheduleDefinition = database.prepare("select sql from sqlite_master where type = 'table' and name = 'scheduled_transactions'").get();
+if (scheduleDefinition && (!scheduleDefinition.sql.includes('destination_id') || !scheduleDefinition.sql.includes("'transfer'"))) {
+  database.pragma('foreign_keys = OFF');
+  database.exec(`
+    begin immediate;
+    alter table scheduled_transactions rename to scheduled_transactions_legacy;
+    create table scheduled_transactions (
+      id text primary key,
+      account_id text not null references accounts(id) on delete cascade,
+      destination_id text references accounts(id) on delete restrict,
+      category text not null,
+      subcategory text not null default '',
+      type text not null check (type in ('income', 'expense', 'transfer')),
+      amount real not null check (amount > 0),
+      start_date text not null,
+      recurrence text not null check (recurrence in ('none', 'weekly', 'monthly')),
+      payment text not null default '',
+      beneficiary text not null default '',
+      description text not null default '',
+      active integer not null default 1 check (active in (0, 1)),
+      applied_dates text not null default '[]',
+      skipped_dates text not null default '[]',
+      created_at integer
+    );
+    insert into scheduled_transactions(id, account_id, category, subcategory, type, amount, start_date, recurrence, payment, beneficiary, description, active, applied_dates, skipped_dates, created_at)
+      select id, account_id, category, subcategory, type, amount, start_date, recurrence, payment, beneficiary, description, active, applied_dates, skipped_dates, created_at from scheduled_transactions_legacy;
+    drop table scheduled_transactions_legacy;
+    commit;
+  `);
+  database.pragma('foreign_keys = ON');
+}
+database.exec('create index if not exists schedules_account_idx on scheduled_transactions(account_id); create index if not exists schedules_destination_idx on scheduled_transactions(destination_id);');
+
 const statements = {
   meta: database.prepare('insert into app_meta(key, value) values (?, ?) on conflict(key) do update set value = excluded.value'),
   environment: database.prepare('insert into environments(id, name, type, description, photo) values (?, ?, ?, ?, ?)'),
   person: database.prepare('insert into people(id, environment_id, name, photo) values (?, ?, ?, ?)'),
   account: database.prepare('insert into accounts(id, environment_id, person_id, nickname, bank, type, initial_amount, current_amount, future_amount, description, url, account_number) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
   transaction: database.prepare('insert into financial_transactions(id, account_id, destination_id, type, amount, category, subcategory, payment, beneficiary, description, transaction_date, occurred_at, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-  schedule: database.prepare('insert into scheduled_transactions(id, account_id, category, subcategory, type, amount, start_date, recurrence, payment, beneficiary, description, active, applied_dates, skipped_dates, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  schedule: database.prepare('insert into scheduled_transactions(id, account_id, destination_id, category, subcategory, type, amount, start_date, recurrence, payment, beneficiary, description, active, applied_dates, skipped_dates, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
 };
 
 class HttpError extends Error {
@@ -205,9 +239,13 @@ function validateState(input) {
   schedules.forEach((item) => {
     const itemId = identifier(item.id);
     const accountId = identifier(item.accountId);
-    if (scheduleIds.has(itemId) || !accountsById.has(accountId) || !['income', 'expense'].includes(item.type) || !['none', 'weekly', 'monthly'].includes(item.recurrence) || number(item.amount) <= 0) {
+    if (scheduleIds.has(itemId) || !accountsById.has(accountId) || !['income', 'expense', 'transfer'].includes(item.type) || !['none', 'weekly', 'monthly'].includes(item.recurrence) || number(item.amount) <= 0) {
       throw new HttpError(400, 'Una programacion no es valida.');
     }
+    if (item.type === 'transfer') {
+      const destinationId = identifier(item.destinationId);
+      if (destinationId === accountId || accountsById.get(destinationId) !== accountsById.get(accountId)) { throw new HttpError(400, 'Una transferencia programada tiene un destino invalido.'); }
+    } else if (item.destinationId) { throw new HttpError(400, 'Solo una transferencia programada puede tener destino.'); }
     scheduleIds.add(itemId);
     array(item.appliedDates || [], 'Fechas aplicadas', 5000).forEach(date);
     array(item.skippedDates || [], 'Fechas omitidas', 5000).forEach(date);
@@ -226,7 +264,7 @@ function replaceState(input) {
     validated.people.forEach((item) => statements.person.run(identifier(item.id), identifier(item.environmentId), text(item.name, 100), text(item.photo, 4 * 1024 * 1024)));
     validated.accounts.forEach((item) => statements.account.run(identifier(item.id), identifier(item.environmentId), identifier(item.personId), text(item.nickname, 100), text(item.bank, 100), text(item.type, 50), number(item.initial), number(item.current), number(item.future), text(item.description), text(item.url, 2000), text(item.number, 200)));
     validated.transactions.forEach((item) => statements.transaction.run(identifier(item.id), identifier(item.accountId), item.type === 'transfer' ? identifier(item.destinationId) : null, item.type, number(item.amount), text(item.category, 80), text(item.subcategory, 100), text(item.payment, 50), text(item.beneficiary, 200), text(item.description), date(item.date), timestamp(item.occurredAt), timestamp(item.createdAt)));
-    validated.schedules.forEach((item) => statements.schedule.run(identifier(item.id), identifier(item.accountId), text(item.category, 80), text(item.subcategory, 100), item.type, number(item.amount), date(item.date), item.recurrence, text(item.payment, 50), text(item.beneficiary, 200), text(item.description), item.active === false ? 0 : 1, JSON.stringify(item.appliedDates || []), JSON.stringify(item.skippedDates || []), timestamp(item.createdAt)));
+    validated.schedules.forEach((item) => statements.schedule.run(identifier(item.id), identifier(item.accountId), item.type === 'transfer' ? identifier(item.destinationId) : null, text(item.category, 80), text(item.subcategory, 100), item.type, number(item.amount), date(item.date), item.recurrence, text(item.payment, 50), text(item.beneficiary, 200), text(item.description), item.active === false ? 0 : 1, JSON.stringify(item.appliedDates || []), JSON.stringify(item.skippedDates || []), timestamp(item.createdAt)));
 
     const metadata = {
       user: input.user && typeof input.user === 'object' ? { name: text(input.user.name, 100) } : { name: '' },
@@ -259,7 +297,7 @@ function readState() {
     people: database.prepare('select id, environment_id as environmentId, name, photo from people order by rowid').all(),
     accounts: database.prepare('select id, environment_id as environmentId, person_id as personId, nickname, bank, type, initial_amount as initial, current_amount as current, future_amount as future, description, url, account_number as number from accounts order by rowid').all(),
     transactions: database.prepare("select id, account_id as accountId, coalesce(destination_id, '') as destinationId, type, amount, category, subcategory, payment, beneficiary, description, transaction_date as date, occurred_at as occurredAt, created_at as createdAt from financial_transactions order by rowid desc").all(),
-    scheduledTransactions: database.prepare('select id, account_id as accountId, category, subcategory, type, amount, start_date as date, recurrence, payment, beneficiary, description, active, applied_dates as appliedDates, skipped_dates as skippedDates, created_at as createdAt from scheduled_transactions order by rowid').all().map((item) => Object.assign(item, { active: Boolean(item.active), appliedDates: JSON.parse(item.appliedDates), skippedDates: JSON.parse(item.skippedDates) }))
+    scheduledTransactions: database.prepare("select id, account_id as accountId, coalesce(destination_id, '') as destinationId, category, subcategory, type, amount, start_date as date, recurrence, payment, beneficiary, description, active, applied_dates as appliedDates, skipped_dates as skippedDates, created_at as createdAt from scheduled_transactions order by rowid").all().map((item) => Object.assign(item, { active: Boolean(item.active), appliedDates: JSON.parse(item.appliedDates), skippedDates: JSON.parse(item.skippedDates) }))
   });
 }
 
@@ -292,6 +330,7 @@ const staticFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/finance-core.js', ['finance-core.js', 'text/javascript; charset=utf-8']],
   ['/supabase-config.js', ['supabase-config.js', 'text/javascript; charset=utf-8']],
   ['/supabase-client.js', ['supabase-client.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']]
