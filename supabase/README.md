@@ -4,10 +4,11 @@ Esta carpeta contiene la primera migracion de produccion de Cuanta. El navegador
 
 ## Puesta en marcha
 
-1. Crea un proyecto en Supabase y habilita Email/Password y Google en **Authentication**.
+1. Crea un proyecto en Supabase y habilita Email/Password en **Authentication**. Google es opcional y requiere sus propias credenciales OAuth.
 2. En el editor SQL, ejecuta los archivos de `migrations/` en orden. Si ya ejecutaste la migracion inicial, aplica solo `20260720190000_fix_integrity_and_rls.sql`.
-3. Crea un archivo `.env.local` a partir de `.env.example` cuando migremos el cliente a Vite.
-4. Configura las URLs de redireccion de desarrollo, produccion y recuperacion de contrasena en Supabase Auth.
+3. Ejecuta tambien `20260720235000_app_state_and_security.sql` para habilitar la sincronizacion de la interfaz actual.
+4. La configuracion publica del proyecto esta en `supabase-config.js`; nunca pongas una clave `service_role` en el navegador.
+5. Configura las URLs de redireccion de desarrollo, produccion y recuperacion de contrasena en Supabase Auth.
 
 ## Regla importante
 
@@ -21,4 +22,4 @@ Los saldos no se guardan como campos mutables. Se calculan desde los movimientos
 - Restricciones para que una transferencia siempre ocurra dentro del mismo ambiente.
 - Politicas RLS para que un usuario solo vea sus propios ambientes o aquellos a los que fue invitado.
 
-La interfaz actual continua usando almacenamiento local hasta que se implemente la capa cliente de Supabase.
+La interfaz usa Supabase Auth y guarda un estado privado por usuario en `app_states`. El almacenamiento local queda como respaldo cuando Supabase no esta disponible.

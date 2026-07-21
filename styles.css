@@ -38,6 +38,10 @@ body.dark {
 .brand { align-items: center; display: flex; font-size: 12px; gap: 10px; letter-spacing: .13em; }
 .atom { border: 2px solid var(--blue); border-radius: 50%; height: 25px; position: relative; transform: rotate(-28deg); width: 18px; }
 .atom::after { background: var(--blue); border-radius: 50%; content: ""; height: 6px; left: 4px; position: absolute; top: 8px; width: 6px; }
+.server-status { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 10px; padding: 7px 11px; }
+.server-status.connected { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); color: var(--green); }
+.server-status.saving, .server-status.connecting { border-color: color-mix(in srgb, var(--blue) 40%, var(--line)); color: var(--blue); }
+.server-status.error { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); color: var(--red); }
 .theme-switch { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; display: flex; padding: 3px; }
 .theme-switch button { background: transparent; border: 0; border-radius: 17px; color: var(--muted); padding: 8px 13px; }
 .theme-switch button.active { background: #17243a; color: #fff; }

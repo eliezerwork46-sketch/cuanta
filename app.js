@@ -4,6 +4,13 @@
   var themeKey = 'cuanta-theme-v1';
   var app = document.getElementById('app');
   var modalRoot = document.getElementById('modal-root');
+  var remote = window.CuantaRemote || null;
+  var remoteMode = false;
+  var authUser = null;
+
+  function activeStorageKey() {
+    return remoteMode && authUser ? storageKey + '-' + authUser.id : storageKey;
+  }
 
   function money(value) {
     return '$ ' + Number(value).toLocaleString('es-ES');
@@ -51,8 +58,19 @@
   function load() {
     try { return JSON.parse(localStorage.getItem(storageKey)) || seed(); } catch (error) { return seed(); }
   }
-  var state = load();
-  state.scheduledTransactions = state.scheduledTransactions || [];
+  function normalizeState(value) {
+    var normalized = Object.assign(seed(), value && typeof value === 'object' ? value : {});
+    normalized.user = normalized.user && typeof normalized.user === 'object' ? normalized.user : { name: '' };
+    normalized.environments = Array.isArray(normalized.environments) ? normalized.environments : [];
+    normalized.people = Array.isArray(normalized.people) ? normalized.people : [];
+    normalized.accounts = Array.isArray(normalized.accounts) ? normalized.accounts : [];
+    normalized.transactions = Array.isArray(normalized.transactions) ? normalized.transactions : [];
+    normalized.scheduledTransactions = Array.isArray(normalized.scheduledTransactions) ? normalized.scheduledTransactions : [];
+    return normalized;
+  }
+  var state = normalizeState(load());
+  var serverStatus = 'connecting';
+  var serverSaveTimer = null;
   function removeOldDemoData() {
     if (state.demoDataRemoved) { return; }
     var oldEnvironments = { casa: true, negocio: true };
@@ -64,14 +82,142 @@
     state.selectedPerson = state.people.length ? state.people[0].id : '';
     state.selectedAccount = state.accounts.length ? state.accounts[0].id : '';
     state.demoDataRemoved = true;
-    localStorage.setItem(storageKey, JSON.stringify(state));
+    localStorage.setItem(activeStorageKey(), JSON.stringify(state));
   }
   removeOldDemoData();
-  var view = localStorage.getItem(sessionKey) ? 'environments' : 'login';
+  var view = remote ? 'login' : (localStorage.getItem(sessionKey) ? 'environments' : 'login');
 
+  function serverStatusText() {
+    if (serverStatus === 'connected') { return remoteMode ? 'Supabase conectado' : 'SQLite conectado'; }
+    if (serverStatus === 'saving') { return 'Guardando'; }
+    if (serverStatus === 'error') { return remoteMode ? 'Error de Supabase' : 'Error del servidor'; }
+    if (serverStatus === 'local') { return 'Modo local'; }
+    return 'Conectando';
+  }
+  function updateServerStatus(status) {
+    serverStatus = status;
+    var badge = document.getElementById('server-status');
+    if (badge) {
+      badge.className = 'server-status ' + status;
+      badge.textContent = serverStatusText();
+    }
+  }
+  async function persistServerState() {
+    updateServerStatus('saving');
+    if (remoteMode) {
+      if (!authUser) { throw new Error('Debes iniciar sesion.'); }
+      await remote.saveState(state);
+      updateServerStatus('connected');
+      return;
+    }
+    var response = await fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: state })
+    });
+    if (!response.ok) {
+      var problem = await response.json().catch(function () { return {}; });
+      throw new Error(problem.error || 'No se pudo guardar en SQLite.');
+    }
+    updateServerStatus('connected');
+  }
+  function queueServerSave() {
+    if (serverStatus === 'local' || serverStatus === 'connecting' || (remoteMode && !authUser)) { return; }
+    window.clearTimeout(serverSaveTimer);
+    updateServerStatus('saving');
+    serverSaveTimer = window.setTimeout(function () {
+      persistServerState().catch(function (error) {
+        console.error(error);
+        updateServerStatus('error');
+      });
+    }, 350);
+  }
+  async function connectServer() {
+    if (remote) {
+      remoteMode = true;
+      try {
+        var session = await remote.getSession();
+        authUser = session ? session.user : null;
+        if (!authUser) {
+          updateServerStatus('connected');
+          view = 'login';
+          render();
+          return;
+        }
+        await loadRemoteState();
+      } catch (error) {
+        console.error(error);
+        updateServerStatus('error');
+        view = 'login';
+        render();
+      }
+      return;
+    }
+    try {
+      var response = await fetch('/api/state', { cache: 'no-store' });
+      if (!response.ok) { throw new Error('Servidor no disponible.'); }
+      var payload = await response.json();
+      if (payload.state) {
+        state = normalizeState(payload.state);
+        removeOldDemoData();
+        localStorage.setItem(activeStorageKey(), JSON.stringify(state));
+      }
+      updateServerStatus('connected');
+      render();
+      if (!payload.state) { await persistServerState(); }
+      else { queueServerSave(); }
+    } catch (error) {
+      updateServerStatus('local');
+      render();
+    }
+  }
+  function remoteUserName(user) {
+    var metadata = user && user.user_metadata ? user.user_metadata : {};
+    return metadata.full_name || metadata.name || String(user && user.email || '').split('@')[0] || 'Usuario';
+  }
+  async function loadRemoteState() {
+    updateServerStatus('connecting');
+    var remoteState = await remote.loadState();
+    state = normalizeState(remoteState || seed());
+    state.user.name = remoteUserName(authUser);
+    localStorage.setItem(activeStorageKey(), JSON.stringify(state));
+    localStorage.setItem(sessionKey, 'true');
+    view = 'environments';
+    updateServerStatus('connected');
+    render();
+    if (!remoteState) { await persistServerState(); }
+  }
+  async function signInRemote(email, password) {
+    updateServerStatus('connecting');
+    var session = await remote.signIn(email, password);
+    authUser = session ? session.user : null;
+    if (!authUser) { throw new Error('No se pudo iniciar sesion.'); }
+    await loadRemoteState();
+  }
+  async function signUpRemote(email, password) {
+    var result = await remote.signUp(email, password, email.split('@')[0]);
+    if (result.session) {
+      authUser = result.session.user;
+      await loadRemoteState();
+      return;
+    }
+    window.alert('Cuenta creada. Revisa tu correo para confirmar el acceso.');
+  }
+  async function signOutRemote() {
+    window.clearTimeout(serverSaveTimer);
+    if (remoteMode && authUser && serverStatus === 'saving') { await persistServerState(); }
+    if (remoteMode) { await remote.signOut(); }
+    authUser = null;
+    state = normalizeState(seed());
+    localStorage.removeItem(sessionKey);
+    view = 'login';
+    updateServerStatus(remoteMode ? 'connected' : 'local');
+    render();
+  }
   function save() {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      localStorage.setItem(activeStorageKey(), JSON.stringify(state));
+      queueServerSave();
       return true;
     } catch (error) {
       window.alert('No se pudieron guardar los cambios. Reduce el tamano de las imagenes o libera espacio del navegador.');
@@ -130,12 +276,12 @@
   }
 
   function header(title) {
-    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom"></span><span>CUANTA · ' + escapeHtml(title) + '</span></div><div class="theme-switch"><button type="button" data-theme="light">Claro</button><button type="button" data-theme="dark">Oscuro</button></div></div><main class="app"><header class="app-header"><button type="button" class="identity" data-action="profile"><span class="person-mark"></span><span>' + escapeHtml(state.user.name) + '</span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Menu de cuenta"></button><div class="account-menu" id="account-menu"><button type="button" data-action="profile">Mi cuenta</button><button type="button" data-action="switch-user">Usar otra cuenta</button><button type="button" data-action="new-user">Crear una cuenta</button><button type="button" data-action="logout">Cerrar sesion</button></div></header>';
+    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom"></span><span>CUANTA · ' + escapeHtml(title) + '</span></div><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><div class="theme-switch"><button type="button" data-theme="light">Claro</button><button type="button" data-theme="dark">Oscuro</button></div></div><main class="app"><header class="app-header"><button type="button" class="identity" data-action="profile"><span class="person-mark"></span><span>' + escapeHtml(state.user.name) + '</span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Menu de cuenta"></button><div class="account-menu" id="account-menu"><button type="button" data-action="profile">Mi cuenta</button><button type="button" data-action="switch-user">Usar otra cuenta</button><button type="button" data-action="new-user">Crear una cuenta</button><button type="button" data-action="logout">Cerrar sesion</button></div></header>';
   }
   function closeApp() { return '</main></div>'; }
 
   function renderLogin() {
-    app.innerHTML = '<section class="login"><div class="login-panel"><div class="login-logo"><span class="atom"></span><strong>CUANTA</strong></div><h1>Tus finanzas, en orden.</h1><p class="lead">Una lectura clara de lo que importa.</p><form class="form-stack" id="login-form"><div class="field"><label for="login-email">Correo</label><input id="login-email" required type="email" placeholder="tu@correo.com"></div><div class="field"><label for="login-password">Contrasena</label><input id="login-password" required type="password" placeholder="••••••••"></div><button class="action" type="submit">Iniciar sesion</button><button class="ghost" data-action="google-login" type="button">Continuar con Google</button></form></div></section>';
+    app.innerHTML = '<section class="login"><div class="login-panel"><div class="login-logo"><span class="atom"></span><strong>CUANTA</strong></div><h1>Tus finanzas, en orden.</h1><p class="lead">Una lectura clara de lo que importa.</p><form class="form-stack" id="login-form"><div class="field"><label for="login-email">Correo</label><input id="login-email" required type="email" autocomplete="email" placeholder="tu@correo.com"></div><div class="field"><label for="login-password">Contrasena</label><input id="login-password" required minlength="6" type="password" autocomplete="current-password" placeholder="••••••••"></div><button class="action" type="submit">Iniciar sesion</button><button class="ghost" data-action="create-account" type="button">Crear una cuenta</button></form></div></section>';
   }
 
   function renderEnvironments() {
@@ -610,10 +756,23 @@
     if (target.dataset.deleteTransaction) { confirmDelete('este movimiento', function () { deleteTransaction(target.dataset.deleteTransaction); }); return; }
     if (target.dataset.deleteSchedule) { confirmDelete('este movimiento programado', function () { deleteScheduled(target.dataset.deleteSchedule); }); return; }
     var action = target.dataset.action;
-    if (action === 'google-login') { localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); }
+    if (action === 'google-login') {
+      if (remoteMode) { remote.signInWithGoogle().catch(function (error) { window.alert(error.message || 'No se pudo iniciar con Google.'); }); return; }
+      localStorage.setItem(sessionKey, 'true'); view = 'environments'; render();
+    }
+    if (action === 'create-account') {
+      var loginForm = document.getElementById('login-form');
+      if (!loginForm || !loginForm.reportValidity()) { return; }
+      if (remoteMode) {
+        signUpRemote(loginForm.querySelector('#login-email').value, loginForm.querySelector('#login-password').value)
+          .catch(function (error) { window.alert(error.message || 'No se pudo crear la cuenta.'); });
+        return;
+      }
+      localStorage.setItem(sessionKey, 'true'); view = 'environments'; render();
+    }
     if (action === 'account-menu' || action === 'profile') { var menu = document.getElementById('account-menu'); if (menu) { menu.classList.toggle('open'); } }
-    if (action === 'logout') { localStorage.removeItem(sessionKey); view = 'login'; render(); }
-    if (action === 'switch-user' || action === 'new-user') { localStorage.removeItem(sessionKey); view = 'login'; render(); }
+    if (action === 'logout') { signOutRemote().catch(function (error) { window.alert(error.message || 'No se pudo cerrar la sesion.'); }); }
+    if (action === 'switch-user' || action === 'new-user') { signOutRemote().catch(function (error) { window.alert(error.message || 'No se pudo cambiar de cuenta.'); }); }
     if (action === 'add-environment') { openEnvironmentModal(); }
     if (action === 'add-person') { openPersonModal(); }
     if (action === 'add-account') { openAccountModal(); }
@@ -621,7 +780,16 @@
     if (action === 'add-transaction') { openTransactionModal(); }
     if (action === 'add-scheduled') { openScheduledModal(); }
   });
-  document.addEventListener('submit', function (event) { if (event.target.id === 'login-form') { event.preventDefault(); localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); } });
+  document.addEventListener('submit', function (event) {
+    if (event.target.id !== 'login-form') { return; }
+    event.preventDefault();
+    if (remoteMode) {
+      signInRemote(event.target.querySelector('#login-email').value, event.target.querySelector('#login-password').value)
+        .catch(function (error) { updateServerStatus('error'); window.alert(error.message || 'Correo o contrasena incorrectos.'); });
+      return;
+    }
+    localStorage.setItem(sessionKey, 'true'); view = 'environments'; render();
+  });
   document.addEventListener('change', function (event) {
     if (event.target.id === 'transaction-filter') { state.transactionKind = event.target.value; save(); renderTransactions(); }
     if (event.target.id === 'transaction-period') { state.transactionPeriod = event.target.value; save(); renderTransactions(); }
@@ -633,4 +801,5 @@
     }
   });
   render();
+  connectServer();
 }());

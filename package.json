@@ -1,0 +1,13 @@
+{
+  "name": "cuanta",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aplicacion web contable con servidor local y SQLite",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "check": "node --check app.js && node --check server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
