@@ -5,7 +5,8 @@
   "description": "Aplicacion web contable con servidor local y SQLite",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
-    "check": "node --check app.js && node --check server.js"
+    "check": "node --check app.js && node --check supabase-client.js && node --check supabase-config.js && node --check server.js && node --check build.mjs",
+    "build": "node build.mjs"
   },
   "engines": {
     "node": ">=22.5.0"

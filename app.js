@@ -4,6 +4,7 @@
   var themeKey = 'cuanta-theme-v1';
   var app = document.getElementById('app');
   var modalRoot = document.getElementById('modal-root');
+  var lastFocusedElement = null;
   var remote = window.CuantaRemote || null;
   var remoteMode = false;
   var authUser = null;
@@ -13,7 +14,7 @@
   }
 
   function money(value) {
-    return '$ ' + Number(value).toLocaleString('es-ES');
+    return '$ ' + Number(value || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   function escapeHtml(value) {
@@ -105,7 +106,7 @@
   async function persistServerState() {
     updateServerStatus('saving');
     if (remoteMode) {
-      if (!authUser) { throw new Error('Debes iniciar sesion.'); }
+      if (!authUser) { throw new Error('Debes iniciar sesión.'); }
       await remote.saveState(state);
       updateServerStatus('connected');
       return;
@@ -191,7 +192,7 @@
     updateServerStatus('connecting');
     var session = await remote.signIn(email, password);
     authUser = session ? session.user : null;
-    if (!authUser) { throw new Error('No se pudo iniciar sesion.'); }
+    if (!authUser) { throw new Error('No se pudo iniciar sesión.'); }
     await loadRemoteState();
   }
   async function signUpRemote(email, password) {
@@ -220,7 +221,7 @@
       queueServerSave();
       return true;
     } catch (error) {
-      window.alert('No se pudieron guardar los cambios. Reduce el tamano de las imagenes o libera espacio del navegador.');
+      window.alert('No se pudieron guardar los cambios. Reduce el tamaño de las imágenes o libera espacio del navegador.');
       return false;
     }
   }
@@ -275,36 +276,67 @@
     });
   }
 
-  function header(title) {
-    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom"></span><span>CUANTA · ' + escapeHtml(title) + '</span></div><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><div class="theme-switch"><button type="button" data-theme="light">Claro</button><button type="button" data-theme="dark">Oscuro</button></div></div><main class="app"><header class="app-header"><button type="button" class="identity" data-action="profile"><span class="person-mark"></span><span>' + escapeHtml(state.user.name) + '</span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Menu de cuenta"></button><div class="account-menu" id="account-menu"><button type="button" data-action="profile">Mi cuenta</button><button type="button" data-action="switch-user">Usar otra cuenta</button><button type="button" data-action="new-user">Crear una cuenta</button><button type="button" data-action="logout">Cerrar sesion</button></div></header>';
+  function initials(name) {
+    return String(name || 'CU').split(/\s+/).filter(Boolean).map(function (part) { return part.charAt(0); }).join('').slice(0, 2).toUpperCase();
   }
-  function closeApp() { return '</main></div>'; }
+  function accountTotals(accounts) {
+    return accounts.reduce(function (totals, account) {
+      totals.current += Number(account.current) || 0;
+      totals.future += Number(account.future) || 0;
+      return totals;
+    }, { current: 0, future: 0 });
+  }
+  function workflowStep(stepView, index, label, detail, enabled) {
+    var disabled = enabled ? '' : ' disabled aria-disabled="true"';
+    var active = view === stepView ? ' active' : '';
+    return '<button class="workflow-step' + active + '" type="button" data-view="' + stepView + '"' + disabled + '><span class="step-index">' + index + '</span><span class="step-copy"><strong>' + label + '</strong><small>' + escapeHtml(detail) + '</small></span><span class="step-arrow" aria-hidden="true">›</span></button>';
+  }
+  function header(title) {
+    var theme = localStorage.getItem(themeKey) || 'light';
+    var environment = selectedEnvironment();
+    var person = selectedPerson();
+    var account = selectedAccount();
+    var context = environment ? '<span class="overline">Contexto activo</span><strong>' + escapeHtml(environment.name) + '</strong><p>' + (person ? escapeHtml(person.name) : 'Elige una persona') + (account ? ' · ' + escapeHtml(account.nickname) : '') + '</p>' : '<span class="overline">Primer paso</span><strong>Crea tu espacio</strong><p>Organiza tu dinero por ambiente, persona y cuenta.</p>';
+    var nav = workflowStep('environments', '01', 'Ambientes', environment ? environment.name : 'Organiza tus espacios', true) + workflowStep('people', '02', 'Personas', person ? person.name : 'Quién administra', Boolean(environment)) + workflowStep('accounts', '03', 'Cuentas', account ? account.nickname : 'Dónde está el dinero', Boolean(person)) + workflowStep('transactions', '04', 'Movimientos', account ? 'Actividad y agenda' : 'Entradas y salidas', Boolean(account));
+    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom" aria-hidden="true"></span><span>CUANTA <span class="brand-context">· ' + escapeHtml(title) + '</span></span></div><div class="topbar-tools"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><div class="theme-switch" aria-label="Apariencia"><button class="' + (theme === 'light' ? 'active' : '') + '" type="button" data-theme="light" aria-pressed="' + (theme === 'light') + '">Claro</button><button class="' + (theme === 'dark' ? 'active' : '') + '" type="button" data-theme="dark" aria-pressed="' + (theme === 'dark') + '">Oscuro</button></div></div></div><main class="app"><aside class="app-sidebar"><span class="sidebar-label">Tu recorrido</span><nav class="workflow-nav" aria-label="Secciones principales">' + nav + '</nav><div class="sidebar-context">' + context + '</div></aside><section class="app-main"><header class="app-header"><button type="button" class="identity" data-action="profile" aria-haspopup="menu" aria-expanded="false"><span class="person-mark" aria-hidden="true"></span><span class="identity-copy"><strong>' + escapeHtml(state.user.name) + '</strong><small>Espacio financiero personal</small></span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Abrir menú de cuenta" aria-haspopup="menu" aria-expanded="false">' + escapeHtml(initials(state.user.name)) + '</button><div class="account-menu" id="account-menu" role="menu"><button type="button" data-action="profile" role="menuitem">Mi cuenta</button><button type="button" data-action="switch-user" role="menuitem">Usar otra cuenta</button><button type="button" data-action="new-user" role="menuitem">Crear una cuenta</button><button class="menu-danger" type="button" data-action="logout" role="menuitem">Cerrar sesión</button></div></header>';
+  }
+  function closeApp() { return '</section></main></div>'; }
+  function emptyState(mark, title, text, action, label) {
+    return '<section class="empty-state"><span class="empty-mark" aria-hidden="true">' + mark + '</span><h2>' + title + '</h2><p>' + text + '</p><button class="action" type="button" data-action="' + action + '">+ ' + label + '</button></section>';
+  }
 
   function renderLogin() {
-    app.innerHTML = '<section class="login"><div class="login-panel"><div class="login-logo"><span class="atom"></span><strong>CUANTA</strong></div><h1>Tus finanzas, en orden.</h1><p class="lead">Una lectura clara de lo que importa.</p><form class="form-stack" id="login-form"><div class="field"><label for="login-email">Correo</label><input id="login-email" required type="email" autocomplete="email" placeholder="tu@correo.com"></div><div class="field"><label for="login-password">Contrasena</label><input id="login-password" required minlength="6" type="password" autocomplete="current-password" placeholder="••••••••"></div><button class="action" type="submit">Iniciar sesion</button><button class="ghost" data-action="create-account" type="button">Crear una cuenta</button></form></div></section>';
+    app.innerHTML = '<section class="login"><div class="login-shell"><div class="login-story"><div class="login-brand"><span class="atom" aria-hidden="true"></span><span>CUANTA</span></div><span class="eyebrow">Control sin complejidad</span><h1>Tu dinero.<br>Un solo mapa.</h1><p class="lead">Ambientes, personas, cuentas y movimientos conectados para que siempre sepas dónde estás y qué viene después.</p><div class="login-features"><div class="login-feature"><strong>01 · Ordena</strong><span>Separa casa, negocio y proyectos.</span></div><div class="login-feature"><strong>02 · Entiende</strong><span>Lee saldos y proyecciones al instante.</span></div><div class="login-feature"><strong>03 · Anticipa</strong><span>Programa pagos e ingresos recurrentes.</span></div></div></div><div class="login-panel"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><h2>Bienvenido</h2><p class="lead">Entra para continuar con tu espacio financiero.</p><form class="form-stack" id="login-form"><div class="field"><label for="login-email">Correo electrónico</label><input id="login-email" required type="email" autocomplete="email" inputmode="email" placeholder="tu@correo.com"></div><div class="field"><label for="login-password">Contraseña</label><input id="login-password" required minlength="6" type="password" autocomplete="current-password" placeholder="••••••••"></div><button class="action" type="submit">Iniciar sesión</button><div class="login-divider"><span>o</span></div><button class="ghost" data-action="create-account" type="button">Crear una cuenta</button></form><p class="login-note">Tus datos se guardan de forma privada y se sincronizan entre tus dispositivos.</p></div></div></section>';
   }
 
   function renderEnvironments() {
+    var totals = accountTotals(state.accounts);
     var cards = state.environments.map(function (env) {
       var photo = safeImageUrl(env.photo);
       var image = photo ? ' style="background-image:url(\'' + photo + '\')"' : '';
-      return '<button type="button" class="env-card ' + (env.id === state.selectedEnvironment ? 'selected' : '') + '" data-open-environment="' + escapeHtml(env.id) + '"><span class="env-photo ' + (photo ? 'image' : '') + '"' + image + '></span><h2>' + escapeHtml(env.name) + '</h2><p class="description">' + escapeHtml(env.description) + '</p><div class="env-data"><div><small>ACTUAL</small><strong>' + money(env.current) + '</strong></div><div><small>FUTURO</small><strong class="future">' + money(env.future) + '</strong></div></div></button>';
+      return '<article class="env-card ' + (env.id === state.selectedEnvironment ? 'selected' : '') + '"><span class="env-art ' + (photo ? 'image' : '') + '"' + image + ' aria-hidden="true"></span><button type="button" class="env-card-main" data-open-environment="' + escapeHtml(env.id) + '" aria-label="Abrir ambiente ' + escapeHtml(env.name) + '"><span class="env-type">' + escapeHtml(env.type || 'Ambiente') + '</span><h2 class="env-title">' + escapeHtml(env.name) + '</h2><p class="env-description">' + escapeHtml(env.description || 'Tu espacio financiero organizado.') + '</p><div class="env-meta"><div class="env-meta-item"><small>Actual · ' + Number(env.accounts || 0) + ' cuentas</small><strong>' + money(env.current) + '</strong></div><div class="env-meta-item"><small>Proyección · ' + Number(env.people || 0) + ' personas</small><strong class="future">' + money(env.future) + '</strong></div></div></button></article>';
     }).join('');
     var selected = selectedEnvironment();
-    var environmentActions = selected ? '<div class="heading-actions"><button class="ghost" type="button" data-edit-environment="' + escapeHtml(selected.id) + '">Editar</button><button class="delete" type="button" data-delete-environment="' + escapeHtml(selected.id) + '">Eliminar ambiente</button></div>' : '';
-    app.innerHTML = header('AMBIENTES') + '<section class="view"><p class="crumb">Ambientes</p><div class="heading-row"><div><h1>Tus ambientes</h1><p class="lead">Elige un espacio para ver a quienes lo habitan y sus cuentas.</p></div>' + environmentActions + '</div><div class="environment-grid">' + cards + '<button type="button" class="env-card new-card" data-action="add-environment"><div><span>+</span>Nuevo ambiente</div></button></div></section>' + closeApp();
+    var environmentActions = selected ? '<div class="heading-actions"><button class="ghost" type="button" data-edit-environment="' + escapeHtml(selected.id) + '">Editar seleccionado</button><button class="delete" type="button" data-delete-environment="' + escapeHtml(selected.id) + '">Eliminar</button></div>' : '<div class="heading-actions"><button class="action" type="button" data-action="add-environment">+ Nuevo ambiente</button></div>';
+    var content = state.environments.length ? '<div class="environment-grid">' + cards + '<button type="button" class="new-card" data-action="add-environment"><span><span class="plus">+</span><strong>Nuevo ambiente</strong><small>Casa, negocio o proyecto</small></span></button></div>' : emptyState('01', 'Crea tu primer ambiente', 'Empieza por el espacio que quieres organizar. Después podrás añadir personas, cuentas y movimientos.', 'add-environment', 'Crear ambiente');
+    app.innerHTML = header('AMBIENTES') + '<section class="view"><p class="breadcrumb"><span>Inicio</span><span class="breadcrumb-separator">/</span><strong>Ambientes</strong></p><div class="heading-row"><div class="heading-copy"><span class="eyebrow">Vista general</span><h1>Tus ambientes</h1><p class="lead">Separa tus finanzas por contexto y entra al espacio que quieras gestionar.</p></div>' + environmentActions + '</div><div class="summary-strip"><article class="stat"><span class="stat-label">Patrimonio actual</span><strong class="stat-value">' + money(totals.current) + '</strong><span class="stat-context">Suma de todas tus cuentas</span></article><article class="stat positive"><span class="stat-label">Proyección 30 días</span><strong class="stat-value">' + money(totals.future) + '</strong><span class="stat-context">Incluye movimientos programados</span></article><article class="stat"><span class="stat-label">Estructura</span><strong class="stat-value">' + state.environments.length + ' · ' + state.accounts.length + '</strong><span class="stat-context">Ambientes · cuentas</span></article></div>' + content + '</section>' + closeApp();
   }
 
   function renderPeople() {
     var env = selectedEnvironment();
+    if (!env) { view = 'environments'; render(); return; }
     var people = state.people.filter(function (person) { return person.environmentId === env.id; });
+    var environmentAccounts = state.accounts.filter(function (account) { return account.environmentId === env.id; });
+    var totals = accountTotals(environmentAccounts);
     var cards = people.map(function (person) {
-      var initials = person.name.split(' ').map(function (part) { return part[0]; }).join('').slice(0, 2);
+      var ownedAccounts = personAccounts(person.id);
+      var personTotal = accountTotals(ownedAccounts);
       var photo = safeImageUrl(person.photo);
-      var avatar = photo ? '<span class="person-avatar" style="background-image:url(\'' + photo + '\'); background-size:cover"><span class="hidden">' + escapeHtml(initials) + '</span></span>' : '<span class="person-avatar">' + escapeHtml(initials) + '</span>';
-      return '<article class="person-card"><button type="button" class="ghost" data-open-person="' + escapeHtml(person.id) + '">' + avatar + '<h2>' + escapeHtml(person.name) + '</h2><p>' + personAccounts(person.id).length + ' cuentas registradas</p></button><div class="person-actions"><button type="button" class="ghost" data-edit-person="' + escapeHtml(person.id) + '">Editar</button><button type="button" class="delete" data-delete-person="' + escapeHtml(person.id) + '">Eliminar</button></div></article>';
+      var avatarStyle = photo ? ' style="background-image:url(\'' + photo + '\')"' : '';
+      return '<article class="person-card"><button type="button" class="person-card-main" data-open-person="' + escapeHtml(person.id) + '"><span class="person-avatar"' + avatarStyle + '>' + (photo ? '<span class="sr-only">' + escapeHtml(initials(person.name)) + '</span>' : escapeHtml(initials(person.name))) + '</span><h2>' + escapeHtml(person.name) + '</h2><p>' + ownedAccounts.length + (ownedAccounts.length === 1 ? ' cuenta registrada' : ' cuentas registradas') + '</p><strong class="person-balance">' + money(personTotal.current) + '</strong></button><div class="person-actions"><button type="button" class="ghost" data-edit-person="' + escapeHtml(person.id) + '">Editar</button><button type="button" class="delete" data-delete-person="' + escapeHtml(person.id) + '">Eliminar</button></div></article>';
     }).join('');
-    app.innerHTML = header('PERSONAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="environments">Ambientes</button> / ' + escapeHtml(env.name) + '</p><div class="heading-row"><div><h1>Personas</h1><p class="lead">Selecciona a quien pertenece la cuenta que quieres consultar.</p></div></div><div class="person-carousel">' + cards + '<button type="button" class="person-card new-card" data-action="add-person"><div><span>+</span>Agregar persona</div></button></div></section>' + closeApp();
+    var content = people.length ? '<div class="person-grid">' + cards + '<button type="button" class="new-card" data-action="add-person"><span><span class="plus">+</span><strong>Agregar persona</strong><small>Asigna cuentas y responsabilidades</small></span></button></div>' : emptyState('02', 'Añade a la primera persona', 'Cada cuenta pertenece a una persona dentro de este ambiente. Puede ser tú, un familiar o un socio.', 'add-person', 'Agregar persona');
+    app.innerHTML = header('PERSONAS') + '<section class="view"><p class="breadcrumb"><button data-view="environments">Ambientes</button><span class="breadcrumb-separator">/</span><strong>' + escapeHtml(env.name) + '</strong></p><div class="heading-row"><div class="heading-copy"><span class="eyebrow">' + escapeHtml(env.type || 'Ambiente') + '</span><h1>Personas en ' + escapeHtml(env.name) + '</h1><p class="lead">Elige quién administra el dinero para consultar o crear sus cuentas.</p></div><div class="heading-actions"><button class="action" type="button" data-action="add-person">+ Agregar persona</button></div></div><div class="summary-strip"><article class="stat"><span class="stat-label">Saldo del ambiente</span><strong class="stat-value">' + money(totals.current) + '</strong><span class="stat-context">En ' + environmentAccounts.length + ' cuentas</span></article><article class="stat positive"><span class="stat-label">Proyección</span><strong class="stat-value">' + money(totals.future) + '</strong><span class="stat-context">Próximos 30 días</span></article><article class="stat"><span class="stat-label">Personas</span><strong class="stat-value">' + people.length + '</strong><span class="stat-context">Dentro de este ambiente</span></article></div>' + content + '</section>' + closeApp();
   }
 
   function transactionTime(transaction) {
@@ -406,19 +438,21 @@
     var title = chartState.metric === 'incoming' ? 'Entradas' : chartState.metric === 'outgoing' ? 'Salidas' : 'Balance';
     var topLabel = (balanceMode ? '+' : '') + money(maxMagnitude);
     var lowerLabel = balanceMode ? '-' + money(maxMagnitude) : '$ 0';
-    var controls = '<div class="chart-controls"><div class="filter"><label for="account-chart-metric">Vista</label><select id="account-chart-metric"><option value="incoming"' + (chartState.metric === 'incoming' ? ' selected' : '') + '>Entradas</option><option value="outgoing"' + (chartState.metric === 'outgoing' ? ' selected' : '') + '>Salidas</option><option value="balance"' + (chartState.metric === 'balance' ? ' selected' : '') + '>Balance</option></select></div><div class="filter"><label for="account-chart-period">Periodo</label><select id="account-chart-period"><option value="day"' + (chartState.period === 'day' ? ' selected' : '') + '>1 dia</option><option value="week"' + (chartState.period === 'week' ? ' selected' : '') + '>1 semana</option><option value="month"' + (chartState.period === 'month' ? ' selected' : '') + '>1 mes</option><option value="year"' + (chartState.period === 'year' ? ' selected' : '') + '>1 ano</option></select></div></div>';
-    return '<div class="chart-heading"><span>' + title + ' en el tiempo</span><strong>' + money(values[values.length - 1]) + '</strong></div><div class="mini-chart" role="img" aria-label="Grafico temporal de ' + title.toLowerCase() + ' de la cuenta seleccionada"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="33" x2="346" y2="33"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="161" x2="346" y2="161"></line><text class="chart-label" x="3" y="36">' + topLabel + '</text><text class="chart-label" x="3" y="101">$ 0</text><text class="chart-label" x="3" y="165">' + lowerLabel + '</text><text class="chart-label" x="26" y="178">' + buckets[0].label + '</text><text class="chart-label" x="303" y="178">' + buckets[buckets.length - 1].label + '</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>' + controls;
+    var controls = '<div class="chart-controls"><div class="filter"><label for="account-chart-metric">Vista</label><select id="account-chart-metric"><option value="incoming"' + (chartState.metric === 'incoming' ? ' selected' : '') + '>Entradas</option><option value="outgoing"' + (chartState.metric === 'outgoing' ? ' selected' : '') + '>Salidas</option><option value="balance"' + (chartState.metric === 'balance' ? ' selected' : '') + '>Balance</option></select></div><div class="filter"><label for="account-chart-period">Periodo</label><select id="account-chart-period"><option value="day"' + (chartState.period === 'day' ? ' selected' : '') + '>1 día</option><option value="week"' + (chartState.period === 'week' ? ' selected' : '') + '>1 semana</option><option value="month"' + (chartState.period === 'month' ? ' selected' : '') + '>1 mes</option><option value="year"' + (chartState.period === 'year' ? ' selected' : '') + '>1 año</option></select></div></div>';
+    return '<div class="chart-heading"><span>' + title + ' en el tiempo</span><strong>' + money(values[values.length - 1]) + '</strong></div><div class="mini-chart" role="img" aria-label="Gráfico temporal de ' + title.toLowerCase() + ' de la cuenta seleccionada"><svg viewBox="0 0 370 190"><line class="chart-grid" x1="26" y1="33" x2="346" y2="33"></line><line class="chart-grid" x1="26" y1="97" x2="346" y2="97"></line><line class="chart-grid" x1="26" y1="161" x2="346" y2="161"></line><text class="chart-label" x="3" y="36">' + topLabel + '</text><text class="chart-label" x="3" y="101">$ 0</text><text class="chart-label" x="3" y="165">' + lowerLabel + '</text><text class="chart-label" x="26" y="178">' + buckets[0].label + '</text><text class="chart-label" x="303" y="178">' + buckets[buckets.length - 1].label + '</text><path class="chart-area" d="' + area + '"></path><path class="chart-curve" d="' + curve + '"></path>' + circles + '</svg></div>' + controls;
   }
   function renderAccounts() {
     var person = selectedPerson();
+    if (!person) { view = 'people'; render(); return; }
     var accounts = personAccounts(person.id);
     if (!accounts.some(function (account) { return account.id === state.selectedAccount; })) { state.selectedAccount = accounts.length ? accounts[0].id : ''; }
     var account = selectedAccount();
+    var totals = accountTotals(accounts);
     var rows = accounts.map(function (item) {
-      return '<button type="button" class="account-row ' + (item.id === state.selectedAccount ? 'selected' : '') + '" data-open-account="' + escapeHtml(item.id) + '"><div><h2>' + escapeHtml(item.nickname) + '</h2><p>' + escapeHtml(item.bank) + ' · ' + escapeHtml(item.type) + '</p></div><div class="money-col"><small>ACTUAL</small><strong>' + money(item.current) + '</strong><small>FUTURO ' + money(item.future) + '</small></div></button>';
+      return '<button type="button" class="account-row ' + (item.id === state.selectedAccount ? 'selected' : '') + '" data-open-account="' + escapeHtml(item.id) + '"><div><h2>' + escapeHtml(item.nickname) + '</h2><p>' + escapeHtml(item.bank || 'Sin banco') + ' · ' + escapeHtml(labelFor(item.type)) + '</p></div><div class="money-col"><small>ACTUAL</small><strong>' + money(item.current) + '</strong><small>FUTURO · ' + money(item.future) + '</small></div></button>';
     }).join('');
-    var detail = account ? '<section class="account-detail"><h2>' + escapeHtml(account.nickname) + '</h2><div class="big-money">' + money(account.current) + '</div><p class="subtle">' + escapeHtml(account.bank) + ' · ' + escapeHtml(account.type) + '<br>Proyeccion ' + money(account.future) + '</p>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Movimientos</button><button class="ghost" type="button" data-edit-account="' + escapeHtml(account.id) + '">Editar</button><button class="delete" type="button" data-delete-account="' + escapeHtml(account.id) + '">Eliminar</button></div></section>' : '<section class="account-detail"><p class="subtle">Agrega una cuenta para comenzar.</p></section>';
-    app.innerHTML = header('CUENTAS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="people">Ambientes / ' + escapeHtml(selectedEnvironment().name) + '</button> / ' + escapeHtml(person.name) + '</p><div class="heading-row"><div><h1>Mis cuentas</h1><p class="lead">Elige una cuenta para ver sus movimientos.</p></div></div><div class="accounts-layout"><section class="accounts-list">' + rows + '<button type="button" class="account-row" data-action="add-account"><div><h2>+ Agregar cuenta</h2><p>Conecta o registra otra cuenta</p></div></button></section>' + detail + '</div></section>' + closeApp();
+    var detail = account ? '<section class="account-detail"><div class="account-detail-header"><div><span class="account-badge">' + escapeHtml(labelFor(account.type)) + '</span><h2>' + escapeHtml(account.nickname) + '</h2><div class="big-money">' + money(account.current) + '</div><p class="projection-line"><span>' + escapeHtml(account.bank || 'Sin banco') + '</span><span>·</span><span>Proyección <strong class="projection-value">' + money(account.future) + '</strong></span></p></div><button class="icon-button" type="button" data-edit-account="' + escapeHtml(account.id) + '" aria-label="Editar cuenta">✎</button></div>' + accountChart(account) + '<div class="detail-actions"><button class="action" type="button" data-action="open-transactions">Ver movimientos →</button><button class="ghost" type="button" data-edit-account="' + escapeHtml(account.id) + '">Editar</button><button class="delete" type="button" data-delete-account="' + escapeHtml(account.id) + '">Eliminar</button></div></section>' : emptyState('03', 'Registra una cuenta', 'Añade una cuenta bancaria, efectivo o crédito para empezar a controlar saldos y movimientos.', 'add-account', 'Agregar cuenta');
+    app.innerHTML = header('CUENTAS') + '<section class="view"><p class="breadcrumb"><button data-view="environments">Ambientes</button><span class="breadcrumb-separator">/</span><button data-view="people">' + escapeHtml(selectedEnvironment().name) + '</button><span class="breadcrumb-separator">/</span><strong>' + escapeHtml(person.name) + '</strong></p><div class="heading-row"><div class="heading-copy"><span class="eyebrow">Cuentas de ' + escapeHtml(person.name) + '</span><h1>Dinero disponible y futuro</h1><p class="lead">Compara saldos, revisa la evolución y entra a los movimientos de cada cuenta.</p></div><div class="heading-actions"><button class="action" type="button" data-action="add-account">+ Agregar cuenta</button></div></div><div class="summary-strip"><article class="stat"><span class="stat-label">Saldo actual</span><strong class="stat-value">' + money(totals.current) + '</strong><span class="stat-context">Total de ' + accounts.length + ' cuentas</span></article><article class="stat positive"><span class="stat-label">Proyección</span><strong class="stat-value">' + money(totals.future) + '</strong><span class="stat-context">Próximos 30 días</span></article><article class="stat"><span class="stat-label">Variación prevista</span><strong class="stat-value">' + money(totals.future - totals.current) + '</strong><span class="stat-context">Diferencia contra el saldo actual</span></article></div><div class="accounts-layout"><section class="accounts-list"><div class="list-header"><h2>Tus cuentas</h2><span>' + accounts.length + ' TOTAL</span></div>' + rows + '<button type="button" class="account-row add-account" data-action="add-account"><span class="add-account-mark">+</span><div><h2>Agregar otra cuenta</h2><p>Banco, efectivo, crédito o ahorro</p></div></button></section>' + detail + '</div></section>' + closeApp();
   }
 
   function renderTransactions() {
@@ -434,7 +468,17 @@
     var rows = entries.map(function (item) { return transactionRow(item, account.id); }).join('');
     var schedules = state.scheduledTransactions.filter(function (item) { return item.accountId === account.id; });
     var scheduleRows = schedules.map(scheduledRow).join('');
-    app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="crumb"><button class="link-action" data-view="accounts">Ambientes / ' + escapeHtml(selectedEnvironment().name) + ' / ' + escapeHtml(selectedPerson().name) + ' / ' + escapeHtml(account.nickname) + '</button></p><div class="heading-row"><div><h1>Movimientos</h1><p class="lead">' + escapeHtml(account.nickname) + ' · ' + money(account.current) + ' actuales · Proyeccion ' + money(account.future) + '</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-scheduled">+ Programar movimiento</button><button class="action" type="button" data-action="add-transaction">+ Agregar movimiento</button></div></div><section class="scheduled-section"><div class="scheduled-heading"><h2>Proximos movimientos</h2><span class="subtle">Proyeccion de 30 dias</span></div><div class="scheduled-list">' + (scheduleRows || '<p class="subtle" style="padding:18px">No hay movimientos programados.</p>') + '</div></section><div class="transactions-toolbar"><h2>Transacciones recientes</h2><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option value="month"' + (period === 'month' ? ' selected' : '') + '>Este mes</option><option value="30-days"' + (period === '30-days' ? ' selected' : '') + '>Ultimos 30 dias</option><option value="week"' + (period === 'week' ? ' selected' : '') + '>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all"' + (kind === 'all' ? ' selected' : '') + '>Todo</option><option value="income"' + (kind === 'income' ? ' selected' : '') + '>Ingresos</option><option value="expense"' + (kind === 'expense' ? ' selected' : '') + '>Egresos</option><option value="transfer"' + (kind === 'transfer' ? ' selected' : '') + '>Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + (rows || '<p class="subtle" style="padding:18px">No hay movimientos para estos filtros.</p>') + '</section></section>' + closeApp();
+    var cashFlow = entries.reduce(function (totals, item) {
+      var amount = Number(item.amount) || 0;
+      var incomingTransfer = item.type === 'transfer' && item.destinationId === account.id;
+      if (item.type === 'income' || incomingTransfer) { totals.income += amount; }
+      else { totals.outgoing += amount; }
+      return totals;
+    }, { income: 0, outgoing: 0 });
+    var net = cashFlow.income - cashFlow.outgoing;
+    var scheduledContent = scheduleRows || '<p class="empty-inline">No hay movimientos programados. Añade uno para anticipar tu saldo.</p>';
+    var transactionContent = rows || '<p class="empty-inline">No hay movimientos para estos filtros.</p>';
+    app.innerHTML = header('MOVIMIENTOS') + '<section class="view"><p class="breadcrumb"><button data-view="environments">Ambientes</button><span class="breadcrumb-separator">/</span><button data-view="people">' + escapeHtml(selectedEnvironment().name) + '</button><span class="breadcrumb-separator">/</span><button data-view="accounts">' + escapeHtml(selectedPerson().name) + '</button><span class="breadcrumb-separator">/</span><strong>' + escapeHtml(account.nickname) + '</strong></p><div class="heading-row"><div class="heading-copy"><span class="eyebrow">Actividad de ' + escapeHtml(account.nickname) + '</span><h1>Movimientos y próximos pagos</h1><p class="lead">Registra lo que ocurrió y programa lo que viene para mantener una proyección confiable.</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-scheduled">+ Programar</button><button class="action" type="button" data-action="add-transaction">+ Nuevo movimiento</button></div></div><div class="summary-strip"><article class="stat"><span class="stat-label">Saldo actual</span><strong class="stat-value">' + money(account.current) + '</strong><span class="stat-context">Disponible en esta cuenta</span></article><article class="stat positive"><span class="stat-label">Proyección 30 días</span><strong class="stat-value">' + money(account.future) + '</strong><span class="stat-context">Con ' + schedules.length + ' movimientos programados</span></article><article class="stat ' + (net < 0 ? 'attention' : '') + '"><span class="stat-label">Flujo del periodo</span><strong class="stat-value">' + (net >= 0 ? '+' : '') + money(net) + '</strong><span class="stat-context">' + money(cashFlow.income) + ' entra · ' + money(cashFlow.outgoing) + ' sale</span></article></div><section class="scheduled-section"><div class="section-heading"><div class="section-heading-copy"><h2>Próximos movimientos</h2><p>Pagos e ingresos que alimentan la proyección de 30 días.</p></div><button class="ghost" type="button" data-action="add-scheduled">+ Programar</button></div><div class="scheduled-list">' + scheduledContent + '</div></section><div class="transactions-toolbar"><div class="section-heading-copy"><h2>Historial reciente</h2><p>Filtra la actividad ya registrada.</p></div><div class="filters"><div class="filter"><label for="transaction-period">Periodo</label><select id="transaction-period"><option value="month"' + (period === 'month' ? ' selected' : '') + '>Este mes</option><option value="30-days"' + (period === '30-days' ? ' selected' : '') + '>Últimos 30 días</option><option value="week"' + (period === 'week' ? ' selected' : '') + '>Esta semana</option></select></div><div class="filter"><label for="transaction-filter">Mostrar</label><select id="transaction-filter"><option value="all"' + (kind === 'all' ? ' selected' : '') + '>Todo</option><option value="income"' + (kind === 'income' ? ' selected' : '') + '>Ingresos</option><option value="expense"' + (kind === 'expense' ? ' selected' : '') + '>Egresos</option><option value="transfer"' + (kind === 'transfer' ? ' selected' : '') + '>Transferencias</option></select></div></div></div><section class="transaction-list" id="transaction-list">' + transactionContent + '</section></section>' + closeApp();
   }
 
   function transactionRow(item, accountId) {
@@ -444,17 +488,17 @@
     var source = incomingTransfer ? state.accounts.find(function (account) { return account.id === item.accountId; }) : null;
     var category = incomingTransfer ? 'Transferencia recibida' : item.category;
     var details = incomingTransfer ? (source ? source.nickname : 'Cuenta eliminada') : item.subcategory;
-    return '<article class="transaction-row" data-kind="' + type + '"><span class="transaction-icon ' + type + '">' + symbol + '</span><div><h2>' + escapeHtml(category) + '</h2><p>' + escapeHtml(details) + ' · ' + escapeHtml(item.payment) + '</p></div><span class="date">' + escapeHtml(item.date) + '</span><span class="amount ' + type + '">' + (type === 'transfer' && !incomingTransfer ? '' : symbol + ' ') + money(item.amount) + '</span><button class="edit-transaction" type="button" data-edit-transaction="' + escapeHtml(item.id) + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + escapeHtml(item.id) + '" aria-label="Eliminar movimiento">×</button></article>';
+    return '<article class="transaction-row" data-kind="' + type + '"><span class="transaction-icon ' + type + '">' + symbol + '</span><div><h2>' + escapeHtml(category) + '</h2><p>' + escapeHtml(details) + ' · ' + escapeHtml(labelFor(item.payment)) + '</p></div><span class="date">' + escapeHtml(item.date) + '</span><span class="amount ' + type + '">' + (type === 'transfer' && !incomingTransfer ? '' : symbol + ' ') + money(item.amount) + '</span><div class="row-actions"><button class="edit-transaction" type="button" data-edit-transaction="' + escapeHtml(item.id) + '">Editar</button><button class="delete-transaction" type="button" data-delete-transaction="' + escapeHtml(item.id) + '" aria-label="Eliminar movimiento">×</button></div></article>';
   }
   function scheduledRow(item) {
     var recurrence = item.recurrence === 'weekly' ? 'Cada semana' : item.recurrence === 'monthly' ? 'Cada mes' : 'Una vez';
     var type = item.type === 'income' ? 'income' : 'expense';
     var symbol = type === 'income' ? '+' : '-';
     var next = nextPendingOccurrence(item);
-    var status = item.active === false ? 'Pausado' : next ? (next.overdue ? 'Vencido: ' : 'Proximo: ') + next.key : item.appliedDates && item.appliedDates.length ? 'Realizado' : 'Omitido';
+    var status = item.active === false ? 'Pausado' : next ? (next.overdue ? 'Vencido: ' : 'Próximo: ') + next.key : item.appliedDates && item.appliedDates.length ? 'Realizado' : 'Omitido';
     var safeId = escapeHtml(item.id);
     var lifecycle = item.active === false ? '<button class="schedule-apply" type="button" data-toggle-schedule="' + safeId + '">Reanudar</button>' : next ? '<button class="schedule-apply" type="button" data-apply-schedule="' + safeId + '">Registrar</button><button class="edit-transaction" type="button" data-skip-schedule="' + safeId + '">Omitir</button><button class="edit-transaction" type="button" data-toggle-schedule="' + safeId + '">Pausar</button>' : '';
-    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + escapeHtml(item.category) + '</h2><p>' + escapeHtml(item.subcategory) + ' · ' + recurrence + ' · ' + escapeHtml(status) + '</p></div><span class="amount ' + type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="schedule-actions">' + lifecycle + '</div><button class="edit-transaction" type="button" data-edit-schedule="' + safeId + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + safeId + '" aria-label="Eliminar movimiento programado">×</button></article>';
+    return '<article class="scheduled-row"><span class="scheduled-icon" aria-hidden="true">~</span><div><h2>' + escapeHtml(item.category) + '</h2><p>' + escapeHtml(item.subcategory) + ' · ' + recurrence + ' · ' + escapeHtml(status) + '</p></div><span class="amount ' + type + '">' + symbol + ' ' + money(item.amount) + '</span><div class="row-actions">' + lifecycle + '<button class="edit-transaction" type="button" data-edit-schedule="' + safeId + '">Editar</button><button class="delete-transaction" type="button" data-delete-schedule="' + safeId + '" aria-label="Eliminar movimiento programado">×</button></div></article>';
   }
   function nextPendingOccurrence(schedule) {
     if (schedule.active === false) { return null; }
@@ -476,15 +520,26 @@
   }
 
   function modal(title, body, onReady) {
-    modalRoot.innerHTML = '<div class="modal-backdrop"><form class="modal" id="modal-form"><h2>' + escapeHtml(title) + '</h2>' + body + '<div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="action modal-save" type="submit">Guardar</button></div></form></div>';
-    modalRoot.querySelector('[data-action="close-modal"]').addEventListener('click', closeModal);
+    lastFocusedElement = document.activeElement;
+    modalRoot.innerHTML = '<div class="modal-backdrop"><form class="modal" id="modal-form" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><div><span class="eyebrow">Completa la información</span><h2 id="modal-title">' + escapeHtml(title) + '</h2></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Cerrar">×</button></header><div class="modal-body">' + body + '</div><div class="modal-actions"><button class="ghost" type="button" data-action="close-modal">Cancelar</button><button class="action modal-save" type="submit">Guardar cambios</button></div></form></div>';
+    Array.prototype.forEach.call(modalRoot.querySelectorAll('[data-action="close-modal"]'), function (button) { button.addEventListener('click', closeModal); });
     if (onReady) { onReady(modalRoot.querySelector('#modal-form')); }
+    window.requestAnimationFrame(function () {
+      var firstField = modalRoot.querySelector('input:not([type="hidden"]), select, textarea') || modalRoot.querySelector('button');
+      if (firstField) { firstField.focus(); }
+    });
   }
-  function closeModal() { modalRoot.innerHTML = ''; }
+  function closeModal() {
+    modalRoot.innerHTML = '';
+    if (lastFocusedElement && document.contains(lastFocusedElement)) { lastFocusedElement.focus(); }
+    lastFocusedElement = null;
+  }
   function confirmDelete(label, onConfirm) {
-    modalRoot.innerHTML = '<div class="modal-backdrop"><section class="modal"><h2>Eliminar ' + escapeHtml(label) + '</h2><p class="lead">Estas seguro que quieres eliminar definitivamente este elemento?</p><p class="subtle">Esta accion no se puede deshacer.</p><div class="modal-actions"><button type="button" data-action="close-modal">Cancelar</button><button class="delete" type="button" id="confirm-delete">Eliminar definitivamente</button></div></section></div>';
-    modalRoot.querySelector('[data-action="close-modal"]').addEventListener('click', closeModal);
+    lastFocusedElement = document.activeElement;
+    modalRoot.innerHTML = '<div class="modal-backdrop"><section class="modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-description"><header class="modal-header"><div><span class="eyebrow">Acción irreversible</span><h2 id="delete-title">Eliminar ' + escapeHtml(label) + '</h2></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Cerrar">×</button></header><div class="modal-body"><p class="danger-copy" id="delete-description"><strong>¿Quieres eliminarlo definitivamente?</strong>También se eliminará la información relacionada. Esta acción no se puede deshacer.</p></div><div class="modal-actions"><button class="ghost" type="button" data-action="close-modal">Cancelar</button><button class="delete" type="button" id="confirm-delete">Eliminar definitivamente</button></div></section></div>';
+    Array.prototype.forEach.call(modalRoot.querySelectorAll('[data-action="close-modal"]'), function (button) { button.addEventListener('click', closeModal); });
     modalRoot.querySelector('#confirm-delete').addEventListener('click', function () { onConfirm(); closeModal(); });
+    modalRoot.querySelector('#confirm-delete').focus();
   }
   function escapeValue(value) {
     return escapeHtml(value);
@@ -498,8 +553,12 @@
     if (transaction && /^\d{4}-\d{2}-\d{2}$/.test(transaction.date || '')) { return transaction.date; }
     return todayInputValue();
   }
+  function labelFor(value) {
+    var labels = { Alimentacion: 'Alimentación', Credito: 'Crédito', Debito: 'Débito' };
+    return labels[value] || value || '';
+  }
   function optionList(values, selected) {
-    return values.map(function (value) { return '<option' + (value === selected ? ' selected' : '') + '>' + escapeValue(value) + '</option>'; }).join('');
+    return values.map(function (value) { return '<option value="' + escapeValue(value) + '"' + (value === selected ? ' selected' : '') + '>' + escapeValue(labelFor(value)) + '</option>'; }).join('');
   }
   function applyTransactionImpact(transaction, direction) {
     var source = state.accounts.find(function (account) { return account.id === transaction.accountId; });
@@ -736,11 +795,15 @@
 
   document.addEventListener('click', function (event) {
     var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-apply-schedule], [data-skip-schedule], [data-toggle-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-theme]');
-    if (!target) { return; }
+    var openMenu = document.getElementById('account-menu');
+    if (!target) {
+      if (openMenu) { openMenu.classList.remove('open'); }
+      return;
+    }
     if (target.dataset.theme) { localStorage.setItem(themeKey, target.dataset.theme); render(); return; }
     if (target.dataset.view) { view = target.dataset.view; render(); return; }
-    if (target.dataset.openEnvironment) { state.selectedEnvironment = target.dataset.openEnvironment; var person = state.people.find(function (item) { return item.environmentId === state.selectedEnvironment; }); if (person) { state.selectedPerson = person.id; } save(); view = 'people'; render(); return; }
-    if (target.dataset.openPerson) { state.selectedPerson = target.dataset.openPerson; var account = personAccounts(state.selectedPerson)[0]; if (account) { state.selectedAccount = account.id; } save(); view = 'accounts'; render(); return; }
+    if (target.dataset.openEnvironment) { state.selectedEnvironment = target.dataset.openEnvironment; var person = state.people.find(function (item) { return item.environmentId === state.selectedEnvironment; }); state.selectedPerson = person ? person.id : ''; var environmentAccount = person ? personAccounts(person.id)[0] : null; state.selectedAccount = environmentAccount ? environmentAccount.id : ''; save(); view = 'people'; render(); return; }
+    if (target.dataset.openPerson) { state.selectedPerson = target.dataset.openPerson; var account = personAccounts(state.selectedPerson)[0]; state.selectedAccount = account ? account.id : ''; save(); view = 'accounts'; render(); return; }
     if (target.dataset.openAccount) { state.selectedAccount = target.dataset.openAccount; save(); renderAccounts(); return; }
     if (target.dataset.editEnvironment) { openEnvironmentModal(state.environments.find(function (item) { return item.id === target.dataset.editEnvironment; })); return; }
     if (target.dataset.editPerson) { openPersonModal(state.people.find(function (item) { return item.id === target.dataset.editPerson; })); return; }
@@ -770,7 +833,16 @@
       }
       localStorage.setItem(sessionKey, 'true'); view = 'environments'; render();
     }
-    if (action === 'account-menu' || action === 'profile') { var menu = document.getElementById('account-menu'); if (menu) { menu.classList.toggle('open'); } }
+    if (action === 'account-menu' || action === 'profile') {
+      var menu = document.getElementById('account-menu');
+      if (menu) {
+        var isOpen = menu.classList.toggle('open');
+        Array.prototype.forEach.call(document.querySelectorAll('[aria-haspopup="menu"]'), function (button) { button.setAttribute('aria-expanded', String(isOpen)); });
+      }
+    } else if (openMenu) {
+      openMenu.classList.remove('open');
+      Array.prototype.forEach.call(document.querySelectorAll('[aria-haspopup="menu"]'), function (button) { button.setAttribute('aria-expanded', 'false'); });
+    }
     if (action === 'logout') { signOutRemote().catch(function (error) { window.alert(error.message || 'No se pudo cerrar la sesion.'); }); }
     if (action === 'switch-user' || action === 'new-user') { signOutRemote().catch(function (error) { window.alert(error.message || 'No se pudo cambiar de cuenta.'); }); }
     if (action === 'add-environment') { openEnvironmentModal(); }
@@ -798,6 +870,15 @@
       if (event.target.id === 'account-chart-metric') { state.accountChart.metric = event.target.value; }
       if (event.target.id === 'account-chart-period') { state.accountChart.period = event.target.value; }
       save(); renderAccounts();
+    }
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') { return; }
+    if (modalRoot.innerHTML) { closeModal(); return; }
+    var menu = document.getElementById('account-menu');
+    if (menu && menu.classList.contains('open')) {
+      menu.classList.remove('open');
+      Array.prototype.forEach.call(document.querySelectorAll('[aria-haspopup="menu"]'), function (button) { button.setAttribute('aria-expanded', 'false'); });
     }
   });
   render();
