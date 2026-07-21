@@ -8,6 +8,8 @@
   var remote = window.CuantaRemote || null;
   var remoteMode = false;
   var authUser = null;
+  var authScreen = 'login';
+  var authNotice = '';
 
   function activeStorageKey() {
     return remoteMode && authUser ? storageKey + '-' + authUser.id : storageKey;
@@ -195,14 +197,16 @@
     if (!authUser) { throw new Error('No se pudo iniciar sesión.'); }
     await loadRemoteState();
   }
-  async function signUpRemote(email, password) {
-    var result = await remote.signUp(email, password, email.split('@')[0]);
+  async function signUpRemote(email, password, name) {
+    var result = await remote.signUp(email, password, name || email.split('@')[0]);
     if (result.session) {
       authUser = result.session.user;
       await loadRemoteState();
       return;
     }
-    window.alert('Cuenta creada. Revisa tu correo para confirmar el acceso.');
+    authScreen = 'login';
+    authNotice = 'Cuenta creada. Revisa tu correo y confirma el acceso antes de iniciar sesión.';
+    renderLogin();
   }
   async function signOutRemote() {
     window.clearTimeout(serverSaveTimer);
@@ -306,7 +310,14 @@
   }
 
   function renderLogin() {
-    app.innerHTML = '<section class="login"><div class="login-shell"><div class="login-story"><div class="login-brand"><span class="atom" aria-hidden="true"></span><span>CUANTA</span></div><span class="eyebrow">Control sin complejidad</span><h1>Tu dinero.<br>Un solo mapa.</h1><p class="lead">Ambientes, personas, cuentas y movimientos conectados para que siempre sepas dónde estás y qué viene después.</p><div class="login-features"><div class="login-feature"><strong>01 · Ordena</strong><span>Separa casa, negocio y proyectos.</span></div><div class="login-feature"><strong>02 · Entiende</strong><span>Lee saldos y proyecciones al instante.</span></div><div class="login-feature"><strong>03 · Anticipa</strong><span>Programa pagos e ingresos recurrentes.</span></div></div></div><div class="login-panel"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><h2>Bienvenido</h2><p class="lead">Entra para continuar con tu espacio financiero.</p><form class="form-stack" id="login-form"><div class="field"><label for="login-email">Correo electrónico</label><input id="login-email" required type="email" autocomplete="email" inputmode="email" placeholder="tu@correo.com"></div><div class="field"><label for="login-password">Contraseña</label><input id="login-password" required minlength="6" type="password" autocomplete="current-password" placeholder="••••••••"></div><button class="action" type="submit">Iniciar sesión</button><div class="login-divider"><span>o</span></div><button class="ghost" data-action="create-account" type="button">Crear una cuenta</button></form><p class="login-note">Tus datos se guardan de forma privada y se sincronizan entre tus dispositivos.</p></div></div></section>';
+    var signup = authScreen === 'signup';
+    var title = signup ? 'Crea tu cuenta' : 'Bienvenido';
+    var description = signup ? 'Configura tu acceso y empieza a organizar tus finanzas.' : 'Entra para continuar con tu espacio financiero.';
+    var nameField = signup ? '<div class="field"><label for="signup-name">Nombre</label><input id="signup-name" required maxlength="80" autocomplete="name" placeholder="Tu nombre"></div>' : '';
+    var confirmField = signup ? '<div class="field"><label for="login-password-confirm">Confirmar contraseña</label><input id="login-password-confirm" required minlength="6" type="password" autocomplete="new-password" placeholder="••••••••"></div>' : '';
+    var notice = authNotice ? '<p class="auth-notice" role="status">' + escapeHtml(authNotice) + '</p>' : '';
+    var switchAction = signup ? '<button class="link-action auth-switch" data-action="back-to-login" type="button">Ya tengo una cuenta · Iniciar sesión</button>' : '<button class="link-action auth-switch" data-action="create-account" type="button">¿Aún no tienes cuenta? Crear una</button>';
+    app.innerHTML = '<section class="login"><div class="login-shell"><div class="login-story"><div class="login-brand"><span class="atom" aria-hidden="true"></span><span>CUANTA</span></div><span class="eyebrow">Control sin complejidad</span><h1>Tu dinero.<br>Un solo mapa.</h1><p class="lead">Ambientes, personas, cuentas y movimientos conectados para que siempre sepas dónde estás y qué viene después.</p><div class="login-features"><div class="login-feature"><strong>01 · Ordena</strong><span>Separa casa, negocio y proyectos.</span></div><div class="login-feature"><strong>02 · Entiende</strong><span>Lee saldos y proyecciones al instante.</span></div><div class="login-feature"><strong>03 · Anticipa</strong><span>Programa pagos e ingresos recurrentes.</span></div></div></div><div class="login-panel"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><h2>' + title + '</h2><p class="lead">' + description + '</p>' + notice + '<form class="form-stack" id="login-form" data-auth-mode="' + (signup ? 'signup' : 'login') + '"><button class="google-action" data-action="google-login" type="button"><span class="google-mark" aria-hidden="true">G</span>' + (signup ? 'Registrarme con Google' : 'Continuar con Google') + '</button><div class="login-divider"><span>o usa tu correo</span></div>' + nameField + '<div class="field"><label for="login-email">Correo electrónico</label><input id="login-email" required type="email" autocomplete="email" inputmode="email" placeholder="tu@correo.com"></div><div class="field"><label for="login-password">Contraseña</label><input id="login-password" required minlength="6" type="password" autocomplete="' + (signup ? 'new-password' : 'current-password') + '" placeholder="••••••••"></div>' + confirmField + '<button class="action" type="submit">' + (signup ? 'Crear mi cuenta' : 'Iniciar sesión') + '</button>' + switchAction + '</form><p class="login-note">Tus datos se guardan de forma privada en Supabase y se sincronizan entre tus dispositivos.</p></div></div></section>';
   }
 
   function renderEnvironments() {
@@ -824,15 +835,9 @@
       localStorage.setItem(sessionKey, 'true'); view = 'environments'; render();
     }
     if (action === 'create-account') {
-      var loginForm = document.getElementById('login-form');
-      if (!loginForm || !loginForm.reportValidity()) { return; }
-      if (remoteMode) {
-        signUpRemote(loginForm.querySelector('#login-email').value, loginForm.querySelector('#login-password').value)
-          .catch(function (error) { window.alert(error.message || 'No se pudo crear la cuenta.'); });
-        return;
-      }
-      localStorage.setItem(sessionKey, 'true'); view = 'environments'; render();
+      authScreen = 'signup'; authNotice = ''; renderLogin(); return;
     }
+    if (action === 'back-to-login') { authScreen = 'login'; authNotice = ''; renderLogin(); return; }
     if (action === 'account-menu' || action === 'profile') {
       var menu = document.getElementById('account-menu');
       if (menu) {
@@ -855,6 +860,17 @@
   document.addEventListener('submit', function (event) {
     if (event.target.id !== 'login-form') { return; }
     event.preventDefault();
+    if (event.target.dataset.authMode === 'signup') {
+      var password = event.target.querySelector('#login-password').value;
+      var confirmation = event.target.querySelector('#login-password-confirm').value;
+      if (password !== confirmation) { window.alert('Las contraseñas no coinciden.'); return; }
+      if (remoteMode) {
+        signUpRemote(event.target.querySelector('#login-email').value, password, event.target.querySelector('#signup-name').value)
+          .catch(function (error) { window.alert(error.message || 'No se pudo crear la cuenta.'); });
+        return;
+      }
+      localStorage.setItem(sessionKey, 'true'); view = 'environments'; render(); return;
+    }
     if (remoteMode) {
       signInRemote(event.target.querySelector('#login-email').value, event.target.querySelector('#login-password').value)
         .catch(function (error) { updateServerStatus('error'); window.alert(error.message || 'Correo o contrasena incorrectos.'); });

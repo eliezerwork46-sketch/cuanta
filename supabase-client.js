@@ -35,14 +35,20 @@
       var result = await client.auth.signUp({
         email: email,
         password: password,
-        options: { data: { full_name: name || email.split('@')[0] } }
+        options: {
+          data: { full_name: name || email.split('@')[0] },
+          emailRedirectTo: window.location.origin + window.location.pathname
+        }
       });
       return requireData(result);
     },
     signInWithGoogle: async function () {
       var result = await client.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin + window.location.pathname }
+        options: {
+          redirectTo: window.location.origin + window.location.pathname,
+          queryParams: { prompt: 'select_account' }
+        }
       });
       return requireData(result);
     },

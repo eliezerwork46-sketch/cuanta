@@ -271,9 +271,14 @@ body.dark .action { color: #09172a; }
 .login-panel h2 { font-family: var(--font-mono); font-size: 26px; letter-spacing: -.04em; margin: 0 0 8px; }
 .form-stack { display: grid; gap: 15px; margin-top: 24px; }
 .login-panel .action, .login-panel .ghost { min-height: 46px; width: 100%; }
+.google-action { align-items: center; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; color: var(--text); display: flex; font-weight: 700; gap: 11px; justify-content: center; min-height: 46px; width: 100%; }
+.google-action:hover { background: var(--panel-soft); border-color: var(--blue); }
+.google-mark { align-items: center; background: linear-gradient(135deg, #4285f4 0 25%, #34a853 25% 50%, #fbbc05 50% 75%, #ea4335 75%); border-radius: 50%; color: #fff; display: flex; font-family: var(--font-ui); font-size: 12px; font-weight: 800; height: 24px; justify-content: center; width: 24px; }
 .login-divider { align-items: center; color: var(--muted); display: flex; font-size: 10px; gap: 10px; margin: 2px 0; }
 .login-divider::before, .login-divider::after { background: var(--line); content: ""; height: 1px; width: 100%; }
 .login-note { color: var(--muted); font-size: 10px; line-height: 1.5; margin: 17px 0 0; text-align: center; }
+.auth-switch { justify-self: center; margin-top: 1px; }
+.auth-notice { background: var(--green-soft); border: 1px solid color-mix(in srgb, var(--green) 32%, var(--line)); border-radius: 10px; color: var(--green); font-size: 11px; line-height: 1.5; margin: 16px 0 0; padding: 10px 11px; }
 
 /* Estados vacíos */
 .empty-state { align-items: center; background: var(--panel); border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); display: grid; justify-items: center; min-height: 300px; padding: 38px 24px; text-align: center; }
