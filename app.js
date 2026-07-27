@@ -164,7 +164,19 @@
       } catch (error) {
         console.error(error);
         updateServerStatus('error');
-        view = 'login';
+        if (authUser) {
+          try {
+            state = normalizeState(JSON.parse(localStorage.getItem(activeStorageKey())) || seed());
+          } catch (cacheError) {
+            state = normalizeState(seed());
+          }
+          state.user.name = remoteUserName(authUser);
+          localStorage.setItem(activeStorageKey(), JSON.stringify(state));
+          localStorage.setItem(sessionKey, 'true');
+          view = 'environments';
+        } else {
+          view = 'login';
+        }
         render();
       }
       return;

@@ -16,13 +16,6 @@
     return result.data;
   }
 
-  function isMissingRelationalSchema(error) {
-    var code = error && error.code ? String(error.code) : '';
-    var message = error && error.message ? String(error.message) : '';
-    return ['42P01', '42703', 'PGRST204', 'PGRST205'].indexOf(code) !== -1 ||
-      /does not exist|schema cache|could not find/i.test(message);
-  }
-
   function clone(value) {
     return JSON.parse(JSON.stringify(value == null ? null : value));
   }
@@ -129,6 +122,7 @@
     (state.people || []).forEach(function (item) { if (item.photo) { peoplePhotos[item.id] = item.photo; } });
     return {
       dataVersion: 2,
+      relationalReady: state.relationalReady === true,
       user: state.user || { name: '' },
       selectedEnvironment: state.selectedEnvironment || '',
       selectedPerson: state.selectedPerson || '',
@@ -243,7 +237,7 @@
       lastRelationalState = clone(state);
       return state;
     } catch (error) {
-      if (!isMissingRelationalSchema(error)) { throw error; }
+      console.warn('La sincronizacion relacional no esta disponible; se usara app_states.', error);
       relationalAvailable = false;
       lastRelationalState = null;
       return null;
@@ -347,6 +341,14 @@
       var user = await currentUser();
       if (!user) { throw new Error('Debes iniciar sesion.'); }
       var preferences = await loadPreferenceState(user.id);
+      if (!preferences || preferences.relationalReady !== true) {
+        relationalAvailable = false;
+        lastRelationalState = null;
+        if (preferences && Array.isArray(preferences.environments)) {
+          return migrateLegacyIds(preferences);
+        }
+        return mergePreferences({ environments: [], people: [], accounts: [], transactions: [], scheduledTransactions: [], user: { name: '' }, selectedEnvironment: '', selectedPerson: '', selectedAccount: '', demoDataRemoved: true }, preferences || {});
+      }
       var relational = await loadRelationalState(user.id, preferences);
       if (relational) { return relational; }
       if (preferences && Array.isArray(preferences.environments)) {
@@ -355,7 +357,7 @@
           try {
             await saveRelationalState(user.id, migrated);
           } catch (error) {
-            if (!isMissingRelationalSchema(error)) { throw error; }
+            console.warn('No se pudo migrar al esquema relacional; se conservara app_states.', error);
             relationalAvailable = false;
             await saveFullState(user.id, migrated);
           }
@@ -371,7 +373,7 @@
       try {
         return await saveRelationalState(user.id, state);
       } catch (error) {
-        if (!isMissingRelationalSchema(error)) { throw error; }
+        console.warn('No se pudo guardar en el esquema relacional; se conservara app_states.', error);
         relationalAvailable = false;
         lastRelationalState = null;
         return saveFullState(user.id, state);
