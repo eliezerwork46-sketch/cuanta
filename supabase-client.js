@@ -108,6 +108,20 @@
     return /negocio|business/i.test(String(value || '')) ? 'business' : 'home';
   }
 
+  function accountTypeToDatabase(value) {
+    var normalized = String(value || '').toLowerCase();
+    if (/corriente|checking/.test(normalized)) { return 'checking'; }
+    if (/ahorro|savings/.test(normalized)) { return 'savings'; }
+    if (/credito|crédito|credit/.test(normalized)) { return 'credit'; }
+    if (/efectivo|cash/.test(normalized)) { return 'cash'; }
+    if (/inversion|inversión|investment/.test(normalized)) { return 'investment'; }
+    return 'other';
+  }
+
+  function accountTypeFromDatabase(value) {
+    return { checking: 'Corriente', savings: 'Ahorros', credit: 'Credito', cash: 'Efectivo', investment: 'Inversion', other: 'Otra' }[value] || 'Otra';
+  }
+
   function preferencesFromState(state) {
     var environmentPhotos = {};
     var peoplePhotos = {};
@@ -124,6 +138,7 @@
       transactionPeriod: state.transactionPeriod || 'month',
       transactionKind: state.transactionKind || 'all',
       analysis: state.analysis || null,
+      notifications: state.notifications || null,
       budgets: state.budgets || [],
       savedViews: state.savedViews || [],
       media: { environments: environmentPhotos, people: peoplePhotos }
@@ -168,17 +183,17 @@
 
   async function loadRelationalState(userId, preferences) {
     try {
-      var environmentResult = await client.from('environments').select('id,name,kind,description,photo_path,created_at').order('created_at');
+      var environmentResult = await client.from('environments').select('id,name,type,description,photo_path,created_at').order('created_at');
       var environments = requireData(environmentResult) || [];
       relationalAvailable = true;
       if (!environments.length) { return null; }
 
     var results = await Promise.all([
       client.from('people').select('id,environment_id,name,photo_path,created_at').order('created_at'),
-      client.from('accounts').select('id,environment_id,person_id,nickname,bank_name,account_type,initial_balance_cents,description,website_url,account_number,created_at').order('created_at'),
-      client.from('financial_transactions').select('id,environment_id,account_id,destination_account_id,schedule_occurrence_id,kind,amount_cents,category,subcategory,payment_method,beneficiary,description,occurred_on,created_at').order('occurred_on', { ascending: false }),
-      client.from('scheduled_transactions').select('id,account_id,destination_account_id,category,subcategory,kind,amount_cents,payment_method,beneficiary,description,starts_on,frequency,active,created_at').order('created_at'),
-      client.from('scheduled_occurrences').select('id,schedule_id,scheduled_for,status'),
+      client.from('accounts').select('id,environment_id,person_id,nickname,bank,account_type,initial_balance_cents,description,account_url,account_number_last4,created_at').order('created_at'),
+      client.from('financial_transactions').select('id,environment_id,source_account_id,destination_account_id,schedule_occurrence_id,kind,amount_cents,category,subcategory,payment_method,beneficiary,description,occurred_on,created_at').order('occurred_on', { ascending: false }),
+      client.from('scheduled_movements').select('id,environment_id,account_id,destination_account_id,category,subcategory,kind,amount_cents,payment_method,beneficiary,description,starts_on,frequency,active,created_at').order('created_at'),
+      client.from('scheduled_occurrences').select('id,scheduled_movement_id,occurrence_date,state'),
       client.from('account_balances').select('account_id,current_balance_cents'),
       client.from('budgets').select('id,environment_id,category,period_kind,starts_on,amount_cents').order('starts_on', { ascending: false }),
       client.from('saved_analysis_views').select('id,name,config,created_at').order('created_at')
@@ -195,8 +210,8 @@
     balances.forEach(function (item) { balanceByAccount[item.account_id] = Number(item.current_balance_cents || 0) / 100; });
     var occurrencesBySchedule = {};
     occurrences.forEach(function (item) {
-      occurrencesBySchedule[item.schedule_id] = occurrencesBySchedule[item.schedule_id] || [];
-      occurrencesBySchedule[item.schedule_id].push(item);
+      occurrencesBySchedule[item.scheduled_movement_id] = occurrencesBySchedule[item.scheduled_movement_id] || [];
+      occurrencesBySchedule[item.scheduled_movement_id].push(item);
     });
 
       var state = {
@@ -205,20 +220,20 @@
       selectedPerson: preferences && preferences.selectedPerson || '',
       selectedAccount: preferences && preferences.selectedAccount || '',
       environments: environments.map(function (item) {
-        return { id: item.id, name: item.name, type: item.kind === 'business' ? 'Negocio' : 'Casa', description: item.description || '', photo: '' };
+        return { id: item.id, name: item.name, type: item.type === 'business' ? 'Negocio' : 'Casa', description: item.description || '', photo: '' };
       }),
       people: people.map(function (item) { return { id: item.id, environmentId: item.environment_id, name: item.name, photo: '' }; }),
       accounts: accounts.map(function (item) {
-        return { id: item.id, environmentId: item.environment_id, personId: item.person_id, nickname: item.nickname, bank: item.bank_name || '', type: item.account_type || '', initial: Number(item.initial_balance_cents || 0) / 100, current: balanceByAccount[item.id] == null ? Number(item.initial_balance_cents || 0) / 100 : balanceByAccount[item.id], future: 0, description: item.description || '', url: item.website_url || '', number: item.account_number || '' };
+        return { id: item.id, environmentId: item.environment_id, personId: item.person_id, nickname: item.nickname, bank: item.bank || '', type: accountTypeFromDatabase(item.account_type), initial: Number(item.initial_balance_cents || 0) / 100, current: balanceByAccount[item.id] == null ? Number(item.initial_balance_cents || 0) / 100 : balanceByAccount[item.id], future: 0, description: item.description || '', url: item.account_url || '', number: item.account_number_last4 || '' };
       }),
       transactions: transactions.map(function (item) {
-        return { id: item.id, accountId: item.account_id, destinationId: item.destination_account_id || '', scheduleOccurrenceId: item.schedule_occurrence_id || '', type: item.kind, amount: Number(item.amount_cents || 0) / 100, category: item.category, subcategory: item.subcategory || '', payment: paymentFromDatabase(item.payment_method), beneficiary: item.beneficiary || '', description: item.description || '', date: item.occurred_on, occurredAt: new Date(item.occurred_on + 'T12:00:00').getTime(), createdAt: new Date(item.created_at).getTime() };
+        return { id: item.id, accountId: item.source_account_id, destinationId: item.destination_account_id || '', scheduleOccurrenceId: item.schedule_occurrence_id || '', type: item.kind, amount: Number(item.amount_cents || 0) / 100, category: item.category || '', subcategory: item.subcategory || '', payment: paymentFromDatabase(item.payment_method), beneficiary: item.beneficiary || '', description: item.description || '', date: item.occurred_on, occurredAt: new Date(item.occurred_on + 'T12:00:00').getTime(), createdAt: new Date(item.created_at).getTime() };
       }),
       scheduledTransactions: schedules.map(function (item) {
         var scheduleOccurrences = occurrencesBySchedule[item.id] || [];
         var occurrenceIds = {};
-        scheduleOccurrences.forEach(function (occurrence) { occurrenceIds[occurrence.scheduled_for] = occurrence.id; });
-        return { id: item.id, accountId: item.account_id, destinationId: item.destination_account_id || '', category: item.category, subcategory: item.subcategory || '', type: item.kind, amount: Number(item.amount_cents || 0) / 100, payment: paymentFromDatabase(item.payment_method), beneficiary: item.beneficiary || '', description: item.description || '', date: item.starts_on, recurrence: item.frequency === 'once' ? 'none' : item.frequency, active: item.active !== false, appliedDates: scheduleOccurrences.filter(function (occurrence) { return occurrence.status === 'posted'; }).map(function (occurrence) { return occurrence.scheduled_for; }), skippedDates: scheduleOccurrences.filter(function (occurrence) { return occurrence.status === 'skipped'; }).map(function (occurrence) { return occurrence.scheduled_for; }), occurrenceIds: occurrenceIds, createdAt: new Date(item.created_at).getTime() };
+        scheduleOccurrences.forEach(function (occurrence) { occurrenceIds[occurrence.occurrence_date] = occurrence.id; });
+        return { id: item.id, accountId: item.account_id, destinationId: item.destination_account_id || '', category: item.category || '', subcategory: item.subcategory || '', type: item.kind, amount: Number(item.amount_cents || 0) / 100, payment: paymentFromDatabase(item.payment_method), beneficiary: item.beneficiary || '', description: item.description || '', date: item.starts_on, recurrence: item.frequency === 'once' ? 'none' : item.frequency, active: item.active !== false, appliedDates: scheduleOccurrences.filter(function (occurrence) { return occurrence.state === 'posted'; }).map(function (occurrence) { return occurrence.occurrence_date; }), skippedDates: scheduleOccurrences.filter(function (occurrence) { return occurrence.state === 'skipped'; }).map(function (occurrence) { return occurrence.occurrence_date; }), occurrenceIds: occurrenceIds, createdAt: new Date(item.created_at).getTime() };
       }),
       budgets: budgets.map(function (item) { return { id: item.id, environmentId: item.environment_id, category: item.category, periodKind: item.period_kind, startsOn: item.starts_on, amount: Number(item.amount_cents || 0) / 100 }; }),
       savedViews: savedViews.map(function (item) { return { id: item.id, name: item.name, config: item.config || {}, createdAt: new Date(item.created_at).getTime() }; }),
@@ -261,22 +276,23 @@
     await removeRows('financial_transactions', missingIds(previous.transactions, state.transactions));
     await removeRows('budgets', missingIds(previous.budgets, state.budgets));
     await removeRows('saved_analysis_views', missingIds(previous.savedViews, state.savedViews));
-    await removeRows('scheduled_transactions', missingIds(previous.scheduledTransactions, state.scheduledTransactions));
+    await removeRows('scheduled_movements', missingIds(previous.scheduledTransactions, state.scheduledTransactions));
     await removeRows('accounts', missingIds(previous.accounts, state.accounts));
     await removeRows('people', missingIds(previous.people, state.people));
     await removeRows('environments', missingIds(previous.environments, state.environments));
 
     await upsertRows('environments', (state.environments || []).map(function (item) {
-      return { id: item.id, created_by: userId, name: item.name, kind: environmentKind(item.type), description: item.description || null, photo_path: null };
+      return { id: item.id, creator_id: userId, name: item.name, type: environmentKind(item.type), description: item.description || null, photo_path: null };
     }));
     await upsertRows('people', (state.people || []).map(function (item) {
       return { id: item.id, environment_id: item.environmentId, name: item.name, photo_path: null };
     }));
     await upsertRows('accounts', (state.accounts || []).map(function (item) {
-      return { id: item.id, environment_id: item.environmentId, person_id: item.personId, nickname: item.nickname, bank_name: item.bank || '', account_type: item.type || '', initial_balance_cents: Math.round(Number(item.initial || 0) * 100), description: item.description || null, website_url: item.url || null, account_number: item.number || null };
+      return { id: item.id, environment_id: item.environmentId, person_id: item.personId, nickname: item.nickname, bank: item.bank || null, account_type: accountTypeToDatabase(item.type), initial_balance_cents: Math.round(Number(item.initial || 0) * 100), description: item.description || null, account_url: item.url || null, account_number_last4: item.number ? String(item.number).slice(-4) : null };
     }));
-    await upsertRows('scheduled_transactions', (state.scheduledTransactions || []).map(function (item) {
-      return { id: item.id, account_id: item.accountId, destination_account_id: item.type === 'transfer' ? item.destinationId : null, category: item.type === 'transfer' ? 'Transferencia' : item.category, subcategory: item.subcategory || null, kind: item.type, amount_cents: Math.round(Number(item.amount || 0) * 100), payment_method: paymentToDatabase(item.payment), beneficiary: item.beneficiary || null, description: item.description || null, starts_on: item.date, frequency: item.recurrence === 'none' ? 'once' : item.recurrence, active: item.active !== false, created_by: userId };
+    await upsertRows('scheduled_movements', (state.scheduledTransactions || []).map(function (item) {
+      var source = (state.accounts || []).find(function (account) { return account.id === item.accountId; });
+      return { id: item.id, environment_id: source ? source.environmentId : null, creator_id: userId, unique_key: item.id, account_id: item.accountId, destination_account_id: item.type === 'transfer' ? item.destinationId : null, category: item.type === 'transfer' ? 'Transferencia' : item.category, subcategory: item.subcategory || null, kind: item.type, amount_cents: Math.round(Number(item.amount || 0) * 100), payment_method: paymentToDatabase(item.payment), beneficiary: item.beneficiary || null, description: item.description || null, starts_on: item.date, frequency: item.recurrence === 'none' ? 'once' : item.recurrence, active: item.active !== false };
     }));
 
     var occurrenceRows = [];
@@ -284,17 +300,19 @@
       schedule.occurrenceIds = schedule.occurrenceIds || {};
       (schedule.appliedDates || []).forEach(function (date) {
         schedule.occurrenceIds[date] = schedule.occurrenceIds[date] || uuid();
-        occurrenceRows.push({ id: schedule.occurrenceIds[date], schedule_id: schedule.id, scheduled_for: date, status: 'posted' });
+        var source = (state.accounts || []).find(function (account) { return account.id === schedule.accountId; });
+        occurrenceRows.push({ id: schedule.occurrenceIds[date], scheduled_movement_id: schedule.id, environment_id: source ? source.environmentId : null, occurrence_date: date, state: 'posted' });
       });
       (schedule.skippedDates || []).forEach(function (date) {
         schedule.occurrenceIds[date] = schedule.occurrenceIds[date] || uuid();
-        occurrenceRows.push({ id: schedule.occurrenceIds[date], schedule_id: schedule.id, scheduled_for: date, status: 'skipped' });
+        var source = (state.accounts || []).find(function (account) { return account.id === schedule.accountId; });
+        occurrenceRows.push({ id: schedule.occurrenceIds[date], scheduled_movement_id: schedule.id, environment_id: source ? source.environmentId : null, occurrence_date: date, state: 'skipped' });
       });
     });
     await upsertRows('scheduled_occurrences', occurrenceRows);
     await upsertRows('financial_transactions', (state.transactions || []).map(function (item) {
       var source = (state.accounts || []).find(function (account) { return account.id === item.accountId; });
-      return { id: item.id, environment_id: source ? source.environmentId : null, account_id: item.accountId, destination_account_id: item.type === 'transfer' ? item.destinationId : null, schedule_occurrence_id: item.scheduleOccurrenceId || null, kind: item.type, amount_cents: Math.round(Number(item.amount || 0) * 100), category: item.type === 'transfer' ? 'Transferencia' : item.category, subcategory: item.subcategory || null, payment_method: paymentToDatabase(item.payment), beneficiary: item.beneficiary || null, description: item.description || null, occurred_on: item.date, created_by: userId };
+      return { id: item.id, environment_id: source ? source.environmentId : null, source_account_id: item.accountId, destination_account_id: item.type === 'transfer' ? item.destinationId : null, schedule_occurrence_id: item.scheduleOccurrenceId || null, kind: item.type, amount_cents: Math.round(Number(item.amount || 0) * 100), category: item.type === 'transfer' ? 'Transferencia' : item.category, subcategory: item.subcategory || null, payment_method: paymentToDatabase(item.payment), beneficiary: item.beneficiary || null, description: item.description || null, occurred_on: item.date, creator_id: userId };
     }));
     await upsertRows('budgets', (state.budgets || []).map(function (item) {
       return { id: item.id, user_id: userId, environment_id: item.environmentId, category: item.category, period_kind: item.periodKind || 'monthly', starts_on: item.startsOn, amount_cents: Math.round(Number(item.amount || 0) * 100) };

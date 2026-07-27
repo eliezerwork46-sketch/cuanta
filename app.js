@@ -58,6 +58,7 @@
       scheduledTransactions: [],
       budgets: [],
       savedViews: [],
+      notifications: { enabled: false, dueSchedules: true, budgetAlerts: true, lastShown: {} },
       analysis: { metric: 'expense', group: 'category', period: 'current-month', interval: 'auto', scope: 'environment', accountId: '', compare: true, chart: 'auto', selectedGroup: '' },
       demoDataRemoved: true
     };
@@ -76,6 +77,8 @@
     normalized.scheduledTransactions = Array.isArray(normalized.scheduledTransactions) ? normalized.scheduledTransactions : [];
     normalized.budgets = Array.isArray(normalized.budgets) ? normalized.budgets : [];
     normalized.savedViews = Array.isArray(normalized.savedViews) ? normalized.savedViews : [];
+    normalized.notifications = Object.assign(seed().notifications, normalized.notifications && typeof normalized.notifications === 'object' ? normalized.notifications : {});
+    normalized.notifications.lastShown = normalized.notifications.lastShown && typeof normalized.notifications.lastShown === 'object' ? normalized.notifications.lastShown : {};
     normalized.analysis = Object.assign(seed().analysis, normalized.analysis && typeof normalized.analysis === 'object' ? normalized.analysis : {});
     return normalized;
   }
@@ -231,6 +234,7 @@
     try {
       localStorage.setItem(activeStorageKey(), JSON.stringify(state));
       queueServerSave();
+      maybeNotify();
       return true;
     } catch (error) {
       window.alert('No se pudieron guardar los cambios. Reduce el tamaño de las imágenes o libera espacio del navegador.');
@@ -319,7 +323,7 @@
     var account = selectedAccount();
     var context = environment ? '<span class="overline">Contexto activo</span><strong>' + escapeHtml(environment.name) + '</strong><p>' + (person ? escapeHtml(person.name) : 'Elige una persona') + (account ? ' · ' + escapeHtml(account.nickname) : '') + '</p>' : '<span class="overline">Primer paso</span><strong>Crea tu espacio</strong><p>Organiza tu dinero por ambiente, persona y cuenta.</p>';
     var nav = workflowStep('environments', '01', 'Ambientes', environment ? environment.name : 'Organiza tus espacios', true) + workflowStep('people', '02', 'Personas', person ? person.name : 'Quién administra', Boolean(environment)) + workflowStep('accounts', '03', 'Cuentas', account ? account.nickname : 'Dónde está el dinero', Boolean(person)) + workflowStep('transactions', '04', 'Movimientos', account ? 'Actividad y agenda' : 'Entradas y salidas', Boolean(account)) + workflowStep('analysis', '05', 'Análisis', environment ? 'Resumen y tendencias' : 'Entiende tus datos', Boolean(environment));
-    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom" aria-hidden="true"></span><span>CUANTA <span class="brand-context">· ' + escapeHtml(title) + '</span></span></div><div class="topbar-tools"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><div class="theme-switch" aria-label="Apariencia"><button class="' + (theme === 'light' ? 'active' : '') + '" type="button" data-theme="light" aria-pressed="' + (theme === 'light') + '">Claro</button><button class="' + (theme === 'dark' ? 'active' : '') + '" type="button" data-theme="dark" aria-pressed="' + (theme === 'dark') + '">Oscuro</button></div></div></div><main class="app"><aside class="app-sidebar"><span class="sidebar-label">Tu recorrido</span><nav class="workflow-nav" aria-label="Secciones principales">' + nav + '</nav><div class="sidebar-context">' + context + '</div></aside><section class="app-main"><header class="app-header"><button type="button" class="identity" data-action="profile" aria-haspopup="menu" aria-expanded="false"><span class="person-mark" aria-hidden="true"></span><span class="identity-copy"><strong>' + escapeHtml(state.user.name) + '</strong><small>Espacio financiero personal</small></span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Abrir menú de cuenta" aria-haspopup="menu" aria-expanded="false">' + escapeHtml(initials(state.user.name)) + '</button><div class="account-menu" id="account-menu" role="menu"><button type="button" data-action="profile" role="menuitem">Mi cuenta</button><button type="button" data-action="switch-user" role="menuitem">Usar otra cuenta</button><button type="button" data-action="new-user" role="menuitem">Crear una cuenta</button><button class="menu-danger" type="button" data-action="logout" role="menuitem">Cerrar sesión</button></div></header>';
+    return '<div class="shell"><div class="topbar"><div class="brand"><span class="atom" aria-hidden="true"></span><span>CUANTA <span class="brand-context">· ' + escapeHtml(title) + '</span></span></div><div class="topbar-tools"><span class="server-status ' + serverStatus + '" id="server-status">' + serverStatusText() + '</span><div class="theme-switch" aria-label="Apariencia"><button class="' + (theme === 'light' ? 'active' : '') + '" type="button" data-theme="light" aria-pressed="' + (theme === 'light') + '">Claro</button><button class="' + (theme === 'dark' ? 'active' : '') + '" type="button" data-theme="dark" aria-pressed="' + (theme === 'dark') + '">Oscuro</button></div></div></div><main class="app"><aside class="app-sidebar"><span class="sidebar-label">Tu recorrido</span><nav class="workflow-nav" aria-label="Secciones principales">' + nav + '</nav><div class="sidebar-context">' + context + '</div></aside><section class="app-main"><header class="app-header"><button type="button" class="identity" data-action="profile" aria-haspopup="menu" aria-expanded="false"><span class="person-mark" aria-hidden="true"></span><span class="identity-copy"><strong>' + escapeHtml(state.user.name) + '</strong><small>Espacio financiero personal</small></span></button><button class="avatar" type="button" data-action="account-menu" aria-label="Abrir menú de cuenta" aria-haspopup="menu" aria-expanded="false">' + escapeHtml(initials(state.user.name)) + '</button><div class="account-menu" id="account-menu" role="menu"><button type="button" data-action="profile" role="menuitem">Mi cuenta</button><button type="button" data-action="notifications" role="menuitem">Alertas y recordatorios</button><button type="button" data-action="switch-user" role="menuitem">Usar otra cuenta</button><button type="button" data-action="new-user" role="menuitem">Crear una cuenta</button><button class="menu-danger" type="button" data-action="logout" role="menuitem">Cerrar sesión</button></div></header>';
   }
   function closeApp() { return '</section></main></div>'; }
   function emptyState(mark, title, text, action, label) {
@@ -926,6 +930,155 @@
       return { budget: budget, spent: spent, percent: budget.amount ? Math.round(spent / budget.amount * 100) : 0 };
     }).sort(function (a, b) { return b.percent - a.percent; });
   }
+  function analysisExportData() {
+    var environment = selectedEnvironment();
+    var accounts = analysisAccounts();
+    var accountIds = new Set(accounts.map(function (account) { return account.id; }));
+    var range = analysisRange();
+    var summary = finance.summarize(state.transactions, accountIds, range);
+    var rows = analysisTransactions(accountIds, range).map(function (transaction) {
+      var source = state.accounts.find(function (account) { return account.id === transaction.accountId; });
+      var destination = state.accounts.find(function (account) { return account.id === transaction.destinationId; });
+      return {
+        date: transaction.date,
+        type: transaction.type,
+        account: source ? source.nickname : '',
+        destination: destination ? destination.nickname : '',
+        category: transaction.category || '',
+        subcategory: transaction.subcategory || '',
+        beneficiary: transaction.beneficiary || '',
+        payment: labelFor(transaction.payment),
+        description: transaction.description || '',
+        amount: analysisMetricValue(transaction, accountIds, state.analysis.metric)
+      };
+    });
+    return { environment: environment, range: range, summary: summary, rows: rows };
+  }
+  function downloadBlob(filename, content, type) {
+    var url = URL.createObjectURL(new Blob([content], { type: type }));
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function csvCell(value) {
+    return '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
+  }
+  function exportAnalysisCsv() {
+    var report = analysisExportData();
+    var headers = ['Fecha', 'Tipo', 'Cuenta', 'Destino', 'Categoría', 'Subcategoría', 'Beneficiario', 'Forma de pago', 'Descripción', 'Valor'];
+    var lines = [headers.map(csvCell).join(',')];
+    report.rows.forEach(function (row) {
+      lines.push([row.date, row.type, row.account, row.destination, row.category, row.subcategory, row.beneficiary, row.payment, row.description, row.amount.toFixed(2)].map(csvCell).join(','));
+    });
+    downloadBlob('cuanta-' + dateKey(new Date()) + '.csv', '\ufeff' + lines.join('\r\n'), 'text/csv;charset=utf-8');
+  }
+  function exportAnalysisPdf() {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      window.alert('El generador PDF todavía no está disponible. Intenta de nuevo en unos segundos.');
+      return;
+    }
+    var report = analysisExportData();
+    var doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+    var environmentName = report.environment ? report.environment.name : 'Cuanta';
+    doc.setFillColor(15, 23, 36);
+    doc.rect(0, 0, 210, 34, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(18);
+    doc.text('CUANTA · INFORME FINANCIERO', 14, 15);
+    doc.setFontSize(10);
+    doc.text(environmentName + ' · ' + dateKey(new Date(report.range.from)) + ' a ' + dateKey(new Date(report.range.to)), 14, 24);
+    doc.setTextColor(15, 23, 36);
+    doc.setFontSize(11);
+    doc.text('Ingresos', 14, 45);
+    doc.text('Gastos', 65, 45);
+    doc.text('Flujo neto', 116, 45);
+    doc.text('Movimientos', 167, 45);
+    doc.setFontSize(13);
+    doc.text(money(report.summary.income), 14, 53);
+    doc.text(money(report.summary.expense), 65, 53);
+    doc.text(money(report.summary.net), 116, 53);
+    doc.text(String(report.summary.count), 167, 53);
+    var canvas = document.getElementById('analysis-chart');
+    var y = 62;
+    if (canvas && canvas.width && canvas.height) {
+      try {
+        doc.addImage(canvas.toDataURL('image/png'), 'PNG', 14, y, 182, 68);
+        y += 76;
+      } catch (error) {
+        y += 4;
+      }
+    }
+    doc.setFontSize(12);
+    doc.text('Detalle de movimientos', 14, y);
+    y += 8;
+    doc.setFontSize(8);
+    report.rows.slice(0, 80).forEach(function (row) {
+      if (y > 282) { doc.addPage(); y = 18; }
+      var description = [row.category, row.subcategory || row.beneficiary, row.account].filter(Boolean).join(' · ');
+      doc.text(row.date, 14, y);
+      doc.text(doc.splitTextToSize(description, 112)[0] || '', 38, y);
+      doc.text(money(row.amount), 196, y, { align: 'right' });
+      doc.setDrawColor(229, 231, 235);
+      doc.line(14, y + 2, 196, y + 2);
+      y += 7;
+    });
+    doc.save('cuanta-' + dateKey(new Date()) + '.pdf');
+  }
+  function notificationSnapshot() {
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var soon = new Date(today);
+    soon.setDate(soon.getDate() + 3);
+    var schedules = state.scheduledTransactions.filter(function (schedule) {
+      var next = nextPendingOccurrence(schedule);
+      return schedule.active !== false && next && next.date >= today && next.date <= soon;
+    });
+    var environment = selectedEnvironment();
+    var accounts = environment ? state.accounts.filter(function (account) { return account.environmentId === environment.id; }) : state.accounts;
+    var accountIds = new Set(accounts.map(function (account) { return account.id; }));
+    var month = finance.periodRange('current-month', new Date());
+    var budgets = budgetRows(accountIds, month).filter(function (item) { return item.percent >= 100; });
+    return { schedules: schedules, budgets: budgets };
+  }
+  function maybeNotify() {
+    if (!state.notifications.enabled || !('Notification' in window) || Notification.permission !== 'granted') { return; }
+    var snapshot = notificationSnapshot();
+    var today = dateKey(new Date());
+    if (state.notifications.dueSchedules && snapshot.schedules.length && state.notifications.lastShown.schedules !== today) {
+      new Notification('Cuanta · Próximos movimientos', { body: snapshot.schedules.length + ' movimiento(s) programado(s) vencen en los próximos 3 días.' });
+      state.notifications.lastShown.schedules = today;
+    }
+    if (state.notifications.budgetAlerts && snapshot.budgets.length && state.notifications.lastShown.budgets !== today) {
+      new Notification('Cuanta · Presupuesto', { body: snapshot.budgets.length + ' presupuesto(s) alcanzaron o superaron su límite.' });
+      state.notifications.lastShown.budgets = today;
+    }
+    localStorage.setItem(activeStorageKey(), JSON.stringify(state));
+  }
+  function openNotificationsModal() {
+    var settings = state.notifications;
+    var permission = 'Notification' in window ? Notification.permission : 'unsupported';
+    var permissionText = permission === 'granted' ? 'Permitidas por este dispositivo' : (permission === 'denied' ? 'Bloqueadas en la configuración del navegador' : 'Pendientes de autorización');
+    modal('Alertas y recordatorios', '<div class="fields"><div class="field full notification-status"><strong>Notificaciones del dispositivo</strong><span>' + escapeHtml(permissionText) + '</span></div><label class="check-field full"><input id="notifications-enabled" type="checkbox"' + (settings.enabled ? ' checked' : '') + '> <span>Activar alertas de Cuanta</span></label><label class="check-field full"><input id="notifications-schedules" type="checkbox"' + (settings.dueSchedules ? ' checked' : '') + '> <span>Avisarme de movimientos programados próximos</span></label><label class="check-field full"><input id="notifications-budgets" type="checkbox"' + (settings.budgetAlerts ? ' checked' : '') + '> <span>Avisarme cuando un presupuesto llegue al límite</span></label><p class="field-hint full">Las alertas del dispositivo aparecen mientras Cuanta está abierta. Tus preferencias se sincronizan con tu cuenta.</p></div>', function (form) {
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var enabled = form.querySelector('#notifications-enabled').checked;
+        if (enabled && 'Notification' in window && Notification.permission === 'default') {
+          var result = await Notification.requestPermission();
+          if (result !== 'granted') { enabled = false; }
+        }
+        state.notifications.enabled = enabled;
+        state.notifications.dueSchedules = form.querySelector('#notifications-schedules').checked;
+        state.notifications.budgetAlerts = form.querySelector('#notifications-budgets').checked;
+        save();
+        closeModal();
+        maybeNotify();
+      });
+    });
+  }
   function renderAnalysisChart(accountIds, range, breakdown) {
     if (analysisChart) { analysisChart.destroy(); analysisChart = null; }
     var canvas = document.getElementById('analysis-chart');
@@ -962,6 +1115,10 @@
     var customFields = state.analysis.period === 'custom' ? '<div class="filter"><label for="analysis-from">Desde</label><input id="analysis-from" type="date" value="' + escapeValue(state.analysis.customFrom || todayInputValue()) + '"></div><div class="filter"><label for="analysis-to">Hasta</label><input id="analysis-to" type="date" value="' + escapeValue(state.analysis.customTo || todayInputValue()) + '"></div>' : '';
     var selectedChip = state.analysis.selectedGroup ? '<button class="filter-chip" type="button" data-action="clear-analysis-group">' + escapeHtml(state.analysis.selectedGroup) + ' ×</button>' : '';
     app.innerHTML = header('ANÁLISIS') + '<section class="view analysis-view"><p class="breadcrumb"><button data-view="environments">Ambientes</button><span class="breadcrumb-separator">/</span><strong>' + escapeHtml(environment.name) + ' · Análisis</strong></p><div class="heading-row"><div class="heading-copy"><span class="eyebrow">Centro de decisiones</span><h1>Entiende qué está moviendo tu dinero</h1><p class="lead">Cambia periodo, alcance, métrica y agrupación. Las transferencias internas nunca inflan ingresos ni gastos.</p></div><div class="heading-actions"><button class="ghost" type="button" data-action="add-budget">+ Presupuesto</button><button class="action" type="button" data-action="save-analysis-view">Guardar vista</button></div></div><div class="saved-views">' + saved + selectedChip + '</div><section class="analysis-filters"><div class="filter"><label for="analysis-period">Periodo</label><select id="analysis-period"><option value="current-month"' + (state.analysis.period === 'current-month' ? ' selected' : '') + '>Mes actual</option><option value="previous-month"' + (state.analysis.period === 'previous-month' ? ' selected' : '') + '>Mes pasado</option><option value="quarter"' + (state.analysis.period === 'quarter' ? ' selected' : '') + '>Trimestre</option><option value="semester"' + (state.analysis.period === 'semester' ? ' selected' : '') + '>Semestre</option><option value="year"' + (state.analysis.period === 'year' ? ' selected' : '') + '>Año</option><option value="custom"' + (state.analysis.period === 'custom' ? ' selected' : '') + '>Personalizado</option></select></div>' + customFields + '<div class="filter"><label for="analysis-scope">Alcance</label><select id="analysis-scope"><option value="environment"' + (state.analysis.scope === 'environment' ? ' selected' : '') + '>Ambiente</option><option value="person"' + (state.analysis.scope === 'person' ? ' selected' : '') + '>Persona</option><option value="account"' + (state.analysis.scope === 'account' ? ' selected' : '') + '>Cuenta</option></select></div>' + (state.analysis.scope === 'person' ? '<div class="filter"><label for="analysis-person">Persona</label><select id="analysis-person">' + personOptions + '</select></div>' : '') + (state.analysis.scope === 'account' ? '<div class="filter"><label for="analysis-account">Cuenta</label><select id="analysis-account">' + accountOptions + '</select></div>' : '') + '<div class="filter"><label for="analysis-metric">Métrica</label><select id="analysis-metric"><option value="expense"' + (state.analysis.metric === 'expense' ? ' selected' : '') + '>Gastos</option><option value="income"' + (state.analysis.metric === 'income' ? ' selected' : '') + '>Ingresos</option><option value="net"' + (state.analysis.metric === 'net' ? ' selected' : '') + '>Flujo neto</option><option value="balance"' + (state.analysis.metric === 'balance' ? ' selected' : '') + '>Saldo</option><option value="transfers"' + (state.analysis.metric === 'transfers' ? ' selected' : '') + '>Transferencias externas al alcance</option></select></div><div class="filter"><label for="analysis-grouping">Agrupar</label><select id="analysis-grouping"><option value="category"' + (state.analysis.group === 'category' ? ' selected' : '') + '>Categoría</option><option value="account"' + (state.analysis.group === 'account' ? ' selected' : '') + '>Cuenta</option><option value="person"' + (state.analysis.group === 'person' ? ' selected' : '') + '>Persona</option><option value="beneficiary"' + (state.analysis.group === 'beneficiary' ? ' selected' : '') + '>Beneficiario</option><option value="payment"' + (state.analysis.group === 'payment' ? ' selected' : '') + '>Forma de pago</option></select></div><div class="filter"><label for="analysis-interval">Intervalo</label><select id="analysis-interval"><option value="auto"' + (state.analysis.interval === 'auto' ? ' selected' : '') + '>Automático</option><option value="day"' + (state.analysis.interval === 'day' ? ' selected' : '') + '>Día</option><option value="week"' + (state.analysis.interval === 'week' ? ' selected' : '') + '>Semana</option><option value="month"' + (state.analysis.interval === 'month' ? ' selected' : '') + '>Mes</option><option value="quarter"' + (state.analysis.interval === 'quarter' ? ' selected' : '') + '>Trimestre</option></select></div><div class="filter"><label for="analysis-chart-type">Gráfico</label><select id="analysis-chart-type"><option value="auto"' + (state.analysis.chart === 'auto' ? ' selected' : '') + '>Recomendado</option><option value="bar"' + (state.analysis.chart === 'bar' ? ' selected' : '') + '>Barras</option><option value="line"' + (state.analysis.chart === 'line' ? ' selected' : '') + '>Línea</option><option value="doughnut"' + (state.analysis.chart === 'doughnut' ? ' selected' : '') + '>Pastel</option></select></div></section><div class="analysis-kpis"><article class="stat positive"><span class="stat-label">Ingresos</span><strong class="stat-value">' + money(summary.income) + '</strong><span class="stat-context">' + comparisonText(summary.income, prior.income) + '</span></article><article class="stat attention"><span class="stat-label">Gastos</span><strong class="stat-value">' + money(summary.expense) + '</strong><span class="stat-context">' + comparisonText(summary.expense, prior.expense) + '</span></article><article class="stat"><span class="stat-label">Flujo neto</span><strong class="stat-value">' + (summary.net >= 0 ? '+' : '') + money(summary.net) + '</strong><span class="stat-context">' + summary.count + ' movimientos en el alcance</span></article><article class="stat"><span class="stat-label">Transferencias</span><strong class="stat-value">' + money(summary.transferIn) + ' / ' + money(summary.transferOut) + '</strong><span class="stat-context">Entradas / salidas del alcance</span></article></div><div class="analysis-grid"><section class="analysis-card chart-card"><div class="section-heading"><div class="section-heading-copy"><h2>Visualización</h2><p>Haz clic en una porción o barra para ver su detalle.</p></div></div><div class="chart-stage"><canvas id="analysis-chart"></canvas></div></section><section class="analysis-card breakdown-card"><div class="section-heading-copy"><h2>Desglose</h2><p>Principales grupos por valor.</p></div><div class="breakdown-list">' + breakdownRows + '</div></section></div><section class="analysis-card"><div class="section-heading"><div class="section-heading-copy"><h2>Presupuestos</h2><p>Avance por categoría dentro del periodo visible.</p></div><button class="ghost" type="button" data-action="add-budget">+ Definir</button></div><div class="budget-list">' + budgetContent + '</div></section><section class="analysis-card"><div class="section-heading-copy"><h2>Detalle auditable</h2><p>Los movimientos detrás de la visualización actual.</p></div><div class="analysis-detail">' + detailRows + '</div></section></section>' + closeApp();
+    var analysisActions = app.querySelector('.analysis-view .heading-actions');
+    if (analysisActions) {
+      analysisActions.insertAdjacentHTML('afterbegin', '<button class="ghost" type="button" data-action="export-analysis-csv">Exportar CSV</button><button class="ghost" type="button" data-action="export-analysis-pdf">Descargar PDF</button>');
+    }
     window.requestAnimationFrame(function () { renderAnalysisChart(accountIds, range, breakdown); });
   }
   function openSavedViewModal() {
@@ -1044,6 +1201,9 @@
     if (action === 'add-scheduled') { openScheduledModal(); }
     if (action === 'save-analysis-view') { openSavedViewModal(); }
     if (action === 'add-budget') { openBudgetModal(); }
+    if (action === 'notifications') { openNotificationsModal(); }
+    if (action === 'export-analysis-csv') { exportAnalysisCsv(); }
+    if (action === 'export-analysis-pdf') { exportAnalysisPdf(); }
     if (action === 'clear-analysis-group') { state.analysis.selectedGroup = ''; save(); renderAnalysis(); }
   });
   document.addEventListener('submit', function (event) {

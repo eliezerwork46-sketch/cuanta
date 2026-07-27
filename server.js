@@ -181,6 +181,12 @@ function array(value, name, maximumLength) {
   return value;
 }
 
+function jsonValue(value, fallback, maximumLength = 100000) {
+  const serialized = JSON.stringify(value == null ? fallback : value);
+  if (!serialized || serialized.length > maximumLength) { throw new HttpError(400, 'La configuracion supera el limite permitido.'); }
+  return JSON.parse(serialized);
+}
+
 function validateState(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) { throw new HttpError(400, 'El estado de la aplicacion no es valido.'); }
 
@@ -189,6 +195,8 @@ function validateState(input) {
   const accounts = array(input.accounts, 'Cuentas', 10000);
   const transactions = array(input.transactions, 'Movimientos', 50000);
   const schedules = array(input.scheduledTransactions || [], 'Programaciones', 10000);
+  const budgets = array(input.budgets || [], 'Presupuestos', 10000);
+  const savedViews = array(input.savedViews || [], 'Vistas guardadas', 1000);
 
   const environmentIds = new Set();
   environments.forEach((item) => {
@@ -251,7 +259,32 @@ function validateState(input) {
     array(item.skippedDates || [], 'Fechas omitidas', 5000).forEach(date);
   });
 
-  return { environments, people, accounts, transactions, schedules };
+  const budgetIds = new Set();
+  budgets.forEach((item) => {
+    const itemId = identifier(item.id);
+    if (budgetIds.has(itemId) || !environmentIds.has(identifier(item.environmentId)) || number(item.amount) <= 0) {
+      throw new HttpError(400, 'Un presupuesto no es valido.');
+    }
+    budgetIds.add(itemId);
+    text(item.category, 80);
+    date(item.startsOn);
+  });
+  const viewIds = new Set();
+  savedViews.forEach((item) => {
+    const itemId = identifier(item.id);
+    if (viewIds.has(itemId)) { throw new HttpError(400, 'Hay vistas guardadas duplicadas.'); }
+    viewIds.add(itemId);
+    text(item.name, 80);
+    jsonValue(item.config, {}, 20000);
+  });
+
+  return {
+    environments, people, accounts, transactions, schedules,
+    budgets: jsonValue(budgets, [], 500000),
+    savedViews: jsonValue(savedViews, [], 250000),
+    analysis: jsonValue(input.analysis, {}, 20000),
+    notifications: jsonValue(input.notifications, {}, 20000)
+  };
 }
 
 function replaceState(input) {
@@ -274,7 +307,11 @@ function replaceState(input) {
       demoDataRemoved: input.demoDataRemoved !== false,
       accountChart: input.accountChart || null,
       transactionPeriod: text(input.transactionPeriod, 30),
-      transactionKind: text(input.transactionKind, 30)
+      transactionKind: text(input.transactionKind, 30),
+      analysis: validated.analysis,
+      budgets: validated.budgets,
+      savedViews: validated.savedViews,
+      notifications: validated.notifications
     };
     statements.meta.run('state', JSON.stringify(metadata));
     statements.meta.run('initialized', 'true');
