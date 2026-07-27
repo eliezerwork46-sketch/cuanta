@@ -332,9 +332,17 @@
       return requireData(await client.auth.signUp({ email: email, password: password, options: { data: { full_name: name || email.split('@')[0] }, emailRedirectTo: window.location.origin + window.location.pathname } }));
     },
     signInWithGoogle: async function () {
-      return requireData(await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin + window.location.pathname, queryParams: { prompt: 'select_account' } } }));
+      return requireData(await client.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin + window.location.pathname,
+          queryParams: {
+            prompt: 'consent select_account'
+          }
+        }
+      }));
     },
-    signOut: async function () { requireData(await client.auth.signOut()); },
+    signOut: async function () { requireData(await client.auth.signOut({ scope: 'local' })); },
     loadState: async function () {
       var user = await currentUser();
       if (!user) { throw new Error('Debes iniciar sesion.'); }

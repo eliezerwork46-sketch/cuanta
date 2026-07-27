@@ -9,7 +9,9 @@
   var remoteMode = false;
   var authUser = null;
   var authScreen = 'login';
-  var authNotice = '';
+  var authNotice = new URLSearchParams(window.location.search).get('signed_out') === '1'
+    ? 'Sesión cerrada correctamente. Elige la cuenta con la que quieres entrar.'
+    : '';
   var finance = window.CuantaFinance;
   var analysisChart = null;
 
@@ -222,12 +224,18 @@
   async function signOutRemote() {
     window.clearTimeout(serverSaveTimer);
     if (remoteMode && authUser && serverStatus === 'saving') { await persistServerState(); }
+    var cachedUserState = activeStorageKey();
     if (remoteMode) { await remote.signOut(); }
+    localStorage.removeItem(cachedUserState);
     authUser = null;
     state = normalizeState(seed());
     localStorage.removeItem(sessionKey);
     view = 'login';
     updateServerStatus(remoteMode ? 'connected' : 'local');
+    if (remoteMode) {
+      window.location.replace(window.location.origin + window.location.pathname + '?signed_out=1');
+      return;
+    }
     render();
   }
   function save() {
