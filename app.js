@@ -14,6 +14,7 @@
     : '';
   var finance = window.CuantaFinance;
   var analysisChart = null;
+  var analysisCompositionChart = null;
 
   function activeStorageKey() {
     return remoteMode && authUser ? storageKey + '-' + authUser.id : storageKey;
@@ -61,7 +62,7 @@
       budgets: [],
       savedViews: [],
       notifications: { enabled: false, dueSchedules: true, budgetAlerts: true, lastShown: {} },
-      analysis: { metric: 'expense', group: 'category', period: 'current-month', interval: 'auto', scope: 'environment', accountId: '', compare: true, chart: 'auto', selectedGroup: '' },
+      analysis: { metric: 'expense', group: 'category', period: 'current-month', interval: 'auto', scope: 'environment', environmentId: '', personId: '', accountId: '', category: 'all', kind: 'all', compare: true, chart: 'line', compositionChart: 'doughnut', selectedGroup: '', heatmapFrom: '', heatmapTo: '' },
       demoDataRemoved: true
     };
   }
@@ -82,6 +83,8 @@
     normalized.notifications = Object.assign(seed().notifications, normalized.notifications && typeof normalized.notifications === 'object' ? normalized.notifications : {});
     normalized.notifications.lastShown = normalized.notifications.lastShown && typeof normalized.notifications.lastShown === 'object' ? normalized.notifications.lastShown : {};
     normalized.analysis = Object.assign(seed().analysis, normalized.analysis && typeof normalized.analysis === 'object' ? normalized.analysis : {});
+    if (['expense', 'income', 'net', 'balance', 'transfers'].indexOf(normalized.analysis.metric) === -1) { normalized.analysis.metric = 'expense'; }
+    if (['line', 'bar', 'area'].indexOf(normalized.analysis.chart) === -1) { normalized.analysis.chart = 'line'; }
     return normalized;
   }
   var state = normalizeState(load());
@@ -859,16 +862,22 @@
     refreshEnvironmentStats(); save(); renderTransactions();
   }
 
+  function analysisEnvironmentId() {
+    var candidate = state.analysis.environmentId || state.selectedEnvironment;
+    if (candidate === 'all') { return 'all'; }
+    return state.environments.some(function (item) { return item.id === candidate; }) ? candidate : (state.environments[0] ? state.environments[0].id : '');
+  }
   function analysisAccounts() {
-    var environment = selectedEnvironment();
-    if (!environment) { return []; }
-    var accounts = state.accounts.filter(function (account) { return account.environmentId === environment.id; });
+    var environmentId = analysisEnvironmentId();
+    var accounts = state.accounts.filter(function (account) { return environmentId === 'all' || account.environmentId === environmentId; });
     if (state.analysis.scope === 'person') {
       var personId = state.analysis.personId || state.selectedPerson;
+      if (!accounts.some(function (account) { return account.personId === personId; })) { personId = accounts[0] ? accounts[0].personId : ''; }
       return accounts.filter(function (account) { return account.personId === personId; });
     }
     if (state.analysis.scope === 'account') {
       var accountId = state.analysis.accountId || state.selectedAccount;
+      if (!accounts.some(function (account) { return account.id === accountId; })) { accountId = accounts[0] ? accounts[0].id : ''; }
       return accounts.filter(function (account) { return account.id === accountId; });
     }
     return accounts;
@@ -876,86 +885,186 @@
   function analysisRange() {
     return finance.periodRange(state.analysis.period, new Date(), state.analysis.customFrom, state.analysis.customTo);
   }
+  function analysisTransferEffect(transaction, accountIds) {
+    if (transaction.type !== 'transfer') { return { incoming: 0, outgoing: 0, internal: 0, total: 0 }; }
+    var sourceInside = accountIds.has(transaction.accountId);
+    var destinationInside = accountIds.has(transaction.destinationId);
+    var value = finance.amount(transaction.amount);
+    var result = {
+      incoming: !sourceInside && destinationInside ? value : 0,
+      outgoing: sourceInside && !destinationInside ? value : 0,
+      internal: sourceInside && destinationInside ? value : 0
+    };
+    result.total = result.incoming + result.outgoing + result.internal;
+    return result;
+  }
   function analysisMetricValue(transaction, accountIds, metric) {
     var effect = finance.scopedEffect(transaction, accountIds);
     if (metric === 'income') { return effect.income; }
     if (metric === 'expense' || metric === 'budget') { return effect.expense; }
-    if (metric === 'transfers') { return effect.transferIn - effect.transferOut; }
+    if (metric === 'transfers') { return analysisTransferEffect(transaction, accountIds).total; }
     return effect.net;
   }
-  function analysisGroupLabel(transaction, group) {
-    var account = state.accounts.find(function (item) { return item.id === transaction.accountId; });
+  function analysisGroupLabel(transaction, group, accountIds) {
+    var source = state.accounts.find(function (item) { return item.id === transaction.accountId; });
+    var destination = state.accounts.find(function (item) { return item.id === transaction.destinationId; });
+    var account = source && accountIds.has(source.id) ? source : destination;
     if (group === 'account') { return account ? account.nickname : 'Cuenta eliminada'; }
-    if (group === 'person') { var person = account ? state.people.find(function (item) { return item.id === account.personId; }) : null; return person ? person.name : 'Sin persona'; }
+    if (group === 'environment') {
+      var environment = account ? state.environments.find(function (item) { return item.id === account.environmentId; }) : null;
+      return environment ? environment.name : 'Sin ambiente';
+    }
+    if (group === 'person') {
+      var person = account ? state.people.find(function (item) { return item.id === account.personId; }) : null;
+      return person ? person.name : 'Sin persona';
+    }
     if (group === 'beneficiary') { return transaction.beneficiary || 'Sin beneficiario'; }
     if (group === 'payment') { return labelFor(transaction.payment) || 'Sin método'; }
     return transaction.category || 'Sin categoría';
   }
-  function analysisBreakdown(accountIds, range) {
-    var grouped = {};
-    state.transactions.forEach(function (transaction) {
-      var time = finance.transactionTime(transaction);
-      if (time < range.from || time > range.to) { return; }
-      var value = analysisMetricValue(transaction, accountIds, state.analysis.metric);
-      if (!value) { return; }
-      var label = analysisGroupLabel(transaction, state.analysis.group);
-      grouped[label] = (grouped[label] || 0) + value;
-    });
-    return Object.keys(grouped).map(function (label) { return { label: label, value: grouped[label] }; }).sort(function (a, b) { return Math.abs(b.value) - Math.abs(a.value); });
+  function analysisTransactionRelevant(transaction, accountIds) {
+    return accountIds.has(transaction.accountId) || (transaction.type === 'transfer' && accountIds.has(transaction.destinationId));
   }
-  function analysisSeries(accountIds, range) {
-    var interval = state.analysis.interval === 'auto' ? finance.recommendedInterval(range) : state.analysis.interval;
-    var buckets = {};
-    state.transactions.forEach(function (transaction) {
-      var time = finance.transactionTime(transaction);
-      if (time < range.from || time > range.to) { return; }
-      var value = analysisMetricValue(transaction, accountIds, state.analysis.metric);
-      if (!value) { return; }
-      var key = finance.intervalKey(time, interval);
-      buckets[key] = (buckets[key] || 0) + value;
-    });
-    var keys = Object.keys(buckets).sort();
-    if (state.analysis.metric === 'balance') {
-      var initial = analysisAccounts().reduce(function (total, account) { return total + Number(account.initial || 0); }, 0);
-      state.transactions.forEach(function (transaction) {
-        if (finance.transactionTime(transaction) < range.from) { initial += finance.scopedEffect(transaction, accountIds).net; }
-      });
-      var running = initial;
-      return keys.map(function (key) { running += buckets[key]; return { label: key, value: running }; });
-    }
-    return keys.map(function (key) { return { label: key, value: buckets[key] }; });
-  }
-  function analysisTransactions(accountIds, range) {
+  function analysisBaseTransactions(accountIds, range) {
     return state.transactions.filter(function (transaction) {
       var time = finance.transactionTime(transaction);
-      if (time < range.from || time > range.to) { return false; }
-      if (state.analysis.selectedGroup && analysisGroupLabel(transaction, state.analysis.group) !== state.analysis.selectedGroup) { return false; }
+      if (time < range.from || time > range.to || !analysisTransactionRelevant(transaction, accountIds)) { return false; }
+      if (state.analysis.kind && state.analysis.kind !== 'all' && transaction.type !== state.analysis.kind) { return false; }
+      if (state.analysis.category && state.analysis.category !== 'all' && transaction.category !== state.analysis.category) { return false; }
+      return true;
+    });
+  }
+  function analysisBreakdown(accountIds, range, transactions, metric, group) {
+    var grouped = {};
+    (transactions || analysisBaseTransactions(accountIds, range)).forEach(function (transaction) {
+      var value = analysisMetricValue(transaction, accountIds, metric || state.analysis.metric);
+      if (!value) { return; }
+      var label = analysisGroupLabel(transaction, group || state.analysis.group, accountIds);
+      grouped[label] = (grouped[label] || 0) + value;
+    });
+    return Object.keys(grouped).map(function (label) { return { label: label, value: grouped[label] }; }).sort(function (first, second) { return Math.abs(second.value) - Math.abs(first.value); });
+  }
+  function analysisTimelineLabel(bucket, interval) {
+    var date = new Date(bucket.start);
+    if (interval === 'quarter') { return 'T' + (Math.floor(date.getMonth() / 3) + 1) + ' ' + date.getFullYear(); }
+    if (interval === 'month') { return date.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' }).replace('.', ''); }
+    if (interval === 'week') { return 'Sem ' + date.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' }).replace('.', ''); }
+    return date.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' }).replace('.', '');
+  }
+  function analysisSeries(accountIds, range, transactions, metric) {
+    var interval = state.analysis.interval === 'auto' ? finance.recommendedInterval(range) : state.analysis.interval;
+    var selectedMetric = metric || state.analysis.metric;
+    var sourceTransactions = selectedMetric === 'balance'
+      ? state.transactions.filter(function (transaction) { return analysisTransactionRelevant(transaction, accountIds); })
+      : transactions;
+    var timeline = finance.buildTimeline(sourceTransactions, accountIds, range, interval);
+    var running = analysisAccounts().reduce(function (total, account) { return total + Number(account.initial || 0); }, 0);
+    if (selectedMetric === 'balance') {
+      state.transactions.forEach(function (transaction) {
+        if (finance.transactionTime(transaction) < range.from) { running += finance.scopedEffect(transaction, accountIds).net; }
+      });
+    }
+    return timeline.map(function (bucket) {
+      var value;
+      if (selectedMetric === 'income') { value = bucket.income; }
+      else if (selectedMetric === 'expense') { value = bucket.expense; }
+      else if (selectedMetric === 'transfers') { value = bucket.transferIn + bucket.transferOut + bucket.transferInternal; }
+      else if (selectedMetric === 'balance') { running += bucket.net; value = running; }
+      else { value = bucket.net; }
+      return { label: analysisTimelineLabel(bucket, interval), value: value, start: bucket.start, end: bucket.end, count: bucket.count };
+    });
+  }
+  function analysisTransactions(accountIds, range) {
+    var selectedFrom = state.analysis.heatmapFrom ? new Date(state.analysis.heatmapFrom + 'T00:00:00').getTime() : 0;
+    var selectedTo = state.analysis.heatmapTo ? new Date(state.analysis.heatmapTo + 'T23:59:59').getTime() : 0;
+    return analysisBaseTransactions(accountIds, range).filter(function (transaction) {
+      var time = finance.transactionTime(transaction);
+      if (state.analysis.selectedGroup && analysisGroupLabel(transaction, state.analysis.group, accountIds) !== state.analysis.selectedGroup) { return false; }
+      if (selectedFrom && (time < selectedFrom || time > selectedTo)) { return false; }
       return analysisMetricValue(transaction, accountIds, state.analysis.metric) !== 0;
-    }).sort(function (a, b) { return finance.transactionTime(b) - finance.transactionTime(a); });
+    }).sort(function (first, second) { return finance.transactionTime(second) - finance.transactionTime(first); });
+  }
+  function comparisonChange(current, previous) {
+    if (!previous) { return null; }
+    return ((current - previous) / Math.abs(previous)) * 100;
   }
   function comparisonText(current, previous) {
-    if (!previous) { return current ? 'Sin base comparable' : 'Sin actividad'; }
-    var change = ((current - previous) / Math.abs(previous)) * 100;
+    if (!state.analysis.compare) { return 'Comparación desactivada'; }
+    var change = comparisonChange(current, previous);
+    if (change == null) { return current ? 'Sin base comparable' : 'Sin actividad'; }
     return (change >= 0 ? '+' : '') + change.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + '% vs. periodo anterior';
   }
+  function comparisonTone(current, previous, inverse) {
+    var change = comparisonChange(current, previous);
+    if (change == null || change === 0) { return 'neutral'; }
+    var improving = inverse ? change < 0 : change > 0;
+    return improving ? 'good' : 'bad';
+  }
+  function analysisTransferSummary(transactions, accountIds) {
+    return transactions.reduce(function (total, transaction) {
+      var effect = analysisTransferEffect(transaction, accountIds);
+      total.incoming += effect.incoming;
+      total.outgoing += effect.outgoing;
+      total.internal += effect.internal;
+      total.total += effect.total;
+      return total;
+    }, { incoming: 0, outgoing: 0, internal: 0, total: 0 });
+  }
+  function analysisPeriodLabel() {
+    return {
+      'current-month': 'Mes actual',
+      'previous-month': 'Mes pasado',
+      quarter: 'Trimestre',
+      semester: 'Semestre',
+      year: 'Año',
+      custom: 'Periodo personalizado'
+    }[state.analysis.period] || 'Mes actual';
+  }
+  function analysisRangeLabel(range) {
+    var options = { day: '2-digit', month: 'short', year: 'numeric' };
+    return new Date(range.from).toLocaleDateString('es-ES', options).replace('.', '') + ' — ' + new Date(range.to).toLocaleDateString('es-ES', options).replace('.', '');
+  }
+  function analysisHeatmap(accountIds, range, transactions) {
+    var days = Math.max(1, Math.round((range.to - range.from) / 86400000));
+    var interval = days > 150 ? 'week' : 'day';
+    var timeline = finance.buildTimeline(transactions, accountIds, range, interval);
+    var maximum = timeline.reduce(function (value, bucket) { return Math.max(value, bucket.expense); }, 0);
+    return {
+      interval: interval,
+      cells: timeline.map(function (bucket) {
+        return {
+          from: dateKey(new Date(bucket.start)),
+          to: dateKey(new Date(bucket.end)),
+          label: analysisTimelineLabel(bucket, interval),
+          value: bucket.expense,
+          level: maximum ? Math.max(0, Math.min(4, Math.ceil(bucket.expense / maximum * 4))) : 0
+        };
+      })
+    };
+  }
   function budgetRows(accountIds, range) {
-    var environment = selectedEnvironment();
-    if (!environment) { return []; }
-    return state.budgets.filter(function (budget) { return budget.environmentId === environment.id; }).map(function (budget) {
+    var environmentIds = new Set(analysisAccounts().map(function (account) { return account.environmentId; }));
+    var firstDate = new Date(range.from);
+    var lastDate = new Date(range.to);
+    var months = Math.max(1, (lastDate.getFullYear() - firstDate.getFullYear()) * 12 + lastDate.getMonth() - firstDate.getMonth() + 1);
+    var years = Math.max(1, lastDate.getFullYear() - firstDate.getFullYear() + 1);
+    return state.budgets.filter(function (budget) { return environmentIds.has(budget.environmentId); }).map(function (budget) {
       var spent = state.transactions.reduce(function (total, transaction) {
         var time = finance.transactionTime(transaction);
         if (time < range.from || time > range.to || transaction.category !== budget.category) { return total; }
         return total + finance.scopedEffect(transaction, accountIds).expense;
       }, 0);
-      return { budget: budget, spent: spent, percent: budget.amount ? Math.round(spent / budget.amount * 100) : 0 };
-    }).sort(function (a, b) { return b.percent - a.percent; });
+      var limit = Number(budget.amount || 0) * (budget.periodKind === 'annual' ? years : months);
+      return { budget: budget, spent: spent, limit: limit, percent: limit ? Math.round(spent / limit * 100) : 0 };
+    }).sort(function (first, second) { return second.percent - first.percent; });
   }
   function analysisExportData() {
     var environment = selectedEnvironment();
     var accounts = analysisAccounts();
     var accountIds = new Set(accounts.map(function (account) { return account.id; }));
     var range = analysisRange();
-    var summary = finance.summarize(state.transactions, accountIds, range);
+    var filteredTransactions = analysisBaseTransactions(accountIds, range);
+    var summary = finance.summarize(filteredTransactions, accountIds, range);
     var rows = analysisTransactions(accountIds, range).map(function (transaction) {
       var source = state.accounts.find(function (account) { return account.id === transaction.accountId; });
       var destination = state.accounts.find(function (account) { return account.id === transaction.destinationId; });
@@ -1114,7 +1223,7 @@
       options: { responsive: true, maintainAspectRatio: false, interaction: { intersect: false, mode: 'index' }, plugins: { legend: { display: chartType === 'doughnut', position: 'bottom' }, tooltip: { callbacks: { label: function (context) { return context.label + ': ' + money(context.raw); } } } }, scales: chartType === 'doughnut' ? {} : { y: { beginAtZero: state.analysis.metric !== 'balance', ticks: { callback: function (value) { return money(value); } } } }, onClick: function (event, elements) { if (!elements.length || chartType === 'line') { return; } state.analysis.selectedGroup = labels[elements[0].index]; save(); renderAnalysis(); } }
     });
   }
-  function renderAnalysis() {
+  function renderAnalysisLegacy() {
     var environment = selectedEnvironment();
     if (!environment) { view = 'environments'; render(); return; }
     var accounts = analysisAccounts();
@@ -1141,6 +1250,291 @@
     }
     window.requestAnimationFrame(function () { renderAnalysisChart(accountIds, range, breakdown); });
   }
+  function analysisMetricLabel(metric) {
+    return { expense: 'Gastos', income: 'Ingresos', net: 'Flujo neto', balance: 'Saldo', transfers: 'Transferencias' }[metric] || 'Gastos';
+  }
+  function analysisGroupName(group) {
+    return { category: 'categoría', account: 'cuenta', person: 'persona', environment: 'ambiente', beneficiary: 'beneficiario', payment: 'forma de pago' }[group] || 'categoría';
+  }
+  function analysisDelta(current, previous, inverse) {
+    var tone = comparisonTone(current, previous, inverse);
+    return '<span class="analysis-delta ' + tone + '">' + escapeHtml(comparisonText(current, previous)) + '</span>';
+  }
+  function renderAnalysisCharts(accountIds, range, priorRange, breakdown, transactions, priorTransactions) {
+    if (analysisChart) { analysisChart.destroy(); analysisChart = null; }
+    if (analysisCompositionChart) { analysisCompositionChart.destroy(); analysisCompositionChart = null; }
+    if (!window.Chart) { return; }
+
+    var styles = window.getComputedStyle(document.body);
+    var blue = styles.getPropertyValue('--blue').trim() || '#1768d5';
+    var green = styles.getPropertyValue('--green').trim() || '#147b60';
+    var amber = styles.getPropertyValue('--amber').trim() || '#9c690d';
+    var red = styles.getPropertyValue('--red').trim() || '#b64258';
+    var muted = styles.getPropertyValue('--muted').trim() || '#66758c';
+    var line = styles.getPropertyValue('--line').trim() || '#d8e0eb';
+    var palette = [blue, green, amber, red, '#66758c'];
+    var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var series = analysisSeries(accountIds, range, transactions, state.analysis.metric);
+    var priorSeries = analysisSeries(accountIds, priorRange, priorTransactions, state.analysis.metric);
+    var canvas = document.getElementById('analysis-trend-chart');
+    var metricColors = { income: green, expense: amber, net: blue, balance: blue, transfers: muted };
+    var metricColor = metricColors[state.analysis.metric] || blue;
+    var requestedType = ['line', 'bar', 'area'].indexOf(state.analysis.chart) !== -1 ? state.analysis.chart : 'line';
+    var chartType = requestedType === 'area' ? 'line' : requestedType;
+    var fill = requestedType === 'area';
+    var datasets = [{
+      label: analysisMetricLabel(state.analysis.metric) + ' · periodo actual',
+      data: series.map(function (item) { return item.value; }),
+      borderColor: metricColor,
+      backgroundColor: chartType === 'bar' ? metricColor : colorWithAlpha(metricColor, fill ? .2 : .08),
+      fill: fill,
+      tension: .28,
+      pointRadius: series.length > 45 ? 0 : 3,
+      pointHoverRadius: 5,
+      borderWidth: 2
+    }];
+    if (state.analysis.compare) {
+      datasets.push({
+        label: 'Periodo anterior',
+        data: series.map(function (item, index) { return priorSeries[index] ? priorSeries[index].value : null; }),
+        borderColor: muted,
+        backgroundColor: colorWithAlpha(muted, .1),
+        borderDash: chartType === 'line' ? [6, 5] : [],
+        fill: false,
+        tension: .28,
+        pointRadius: 0,
+        borderWidth: 1.5
+      });
+    }
+    if (canvas) {
+      analysisChart = new window.Chart(canvas, {
+        type: chartType,
+        data: { labels: series.map(function (item) { return item.label; }), datasets: datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: reduceMotion ? 0 : 420 },
+          interaction: { intersect: false, mode: 'index' },
+          plugins: {
+            legend: { display: state.analysis.compare, position: 'bottom', labels: { color: muted, usePointStyle: true, boxWidth: 7, boxHeight: 7 } },
+            tooltip: {
+              callbacks: {
+                label: function (context) { return context.dataset.label + ': ' + money(context.raw); },
+                afterBody: function (contexts) {
+                  var item = contexts.length ? series[contexts[0].dataIndex] : null;
+                  return item ? item.count + ' movimiento(s) en el intervalo' : '';
+                }
+              }
+            }
+          },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: muted, maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
+            y: { beginAtZero: state.analysis.metric !== 'balance' && state.analysis.metric !== 'net', grid: { color: line }, ticks: { color: muted, callback: function (value) { return money(value); } } }
+          },
+          onHover: function (event, elements) { if (event.native && event.native.target) { event.native.target.style.cursor = elements.length ? 'pointer' : 'default'; } },
+          onClick: function (event, elements) {
+            if (!elements.length) { return; }
+            var selected = series[elements[0].index];
+            if (!selected) { return; }
+            state.analysis.heatmapFrom = dateKey(new Date(selected.start));
+            state.analysis.heatmapTo = dateKey(new Date(selected.end));
+            save();
+            renderAnalysis();
+          }
+        }
+      });
+    }
+
+    var compositionCanvas = document.getElementById('analysis-composition-chart');
+    var composition = breakdown.slice(0, 8);
+    if (!compositionCanvas || !composition.length) { return; }
+    var compositionType = state.analysis.compositionChart === 'bar' ? 'bar' : 'doughnut';
+    analysisCompositionChart = new window.Chart(compositionCanvas, {
+      type: compositionType,
+      data: {
+        labels: composition.map(function (item) { return item.label; }),
+        datasets: [{
+          label: analysisMetricLabel(state.analysis.metric),
+          data: composition.map(function (item) { return Math.abs(item.value); }),
+          backgroundColor: composition.map(function (item, index) { return colorWithAlpha(palette[index % palette.length], compositionType === 'bar' ? .82 : .9); }),
+          borderColor: composition.map(function (item, index) { return palette[index % palette.length]; }),
+          borderWidth: 1.4,
+          borderRadius: compositionType === 'bar' ? 7 : 2
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        indexAxis: compositionType === 'bar' ? 'y' : 'x',
+        cutout: compositionType === 'doughnut' ? '68%' : undefined,
+        animation: { duration: reduceMotion ? 0 : 420 },
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: function (context) { return context.label + ': ' + money(composition[context.dataIndex].value); } } }
+        },
+        scales: compositionType === 'bar' ? {
+          x: { beginAtZero: true, grid: { color: line }, ticks: { color: muted, callback: function (value) { return money(value); } } },
+          y: { grid: { display: false }, ticks: { color: muted } }
+        } : {},
+        onHover: function (event, elements) { if (event.native && event.native.target) { event.native.target.style.cursor = elements.length ? 'pointer' : 'default'; } },
+        onClick: function (event, elements) {
+          if (!elements.length) { return; }
+          state.analysis.selectedGroup = composition[elements[0].index].label;
+          save();
+          renderAnalysis();
+        }
+      }
+    });
+  }
+  function colorWithAlpha(color, alpha) {
+    if (/^#[0-9a-f]{6}$/i.test(color)) {
+      return 'rgba(' + parseInt(color.slice(1, 3), 16) + ',' + parseInt(color.slice(3, 5), 16) + ',' + parseInt(color.slice(5, 7), 16) + ',' + alpha + ')';
+    }
+    return color;
+  }
+  function renderAnalysis() {
+    var fallbackEnvironment = selectedEnvironment() || state.environments[0];
+    if (!fallbackEnvironment) { view = 'environments'; render(); return; }
+
+    var accounts = analysisAccounts();
+    var accountIds = new Set(accounts.map(function (account) { return account.id; }));
+    var range = analysisRange();
+    var priorRange = finance.previousRange(range);
+    var transactions = analysisBaseTransactions(accountIds, range);
+    var priorTransactions = analysisBaseTransactions(accountIds, priorRange);
+    var summary = finance.summarize(transactions, accountIds, range);
+    var prior = finance.summarize(priorTransactions, accountIds, priorRange);
+    var transferSummary = analysisTransferSummary(transactions, accountIds);
+    var priorTransfers = analysisTransferSummary(priorTransactions, accountIds);
+    var breakdown = analysisBreakdown(accountIds, range, transactions);
+    var expenseBreakdown = analysisBreakdown(accountIds, range, transactions, 'expense', 'category');
+    var rows = analysisTransactions(accountIds, range);
+    var budgets = budgetRows(accountIds, range);
+    var anomalies = finance.detectExpenseAnomalies(transactions, accountIds, range);
+    var heatmap = analysisHeatmap(accountIds, range, transactions);
+    var environmentId = analysisEnvironmentId();
+    var environment = state.environments.find(function (item) { return item.id === environmentId; });
+    var scopeLabel = environmentId === 'all' ? 'Todos los ambientes' : (environment ? environment.name : fallbackEnvironment.name);
+    var savingsRate = summary.income ? summary.net / summary.income * 100 : 0;
+
+    var relevantPeople = state.people.filter(function (person) { return environmentId === 'all' || person.environmentId === environmentId; });
+    var relevantAccounts = state.accounts.filter(function (account) { return environmentId === 'all' || account.environmentId === environmentId; });
+    var currentPersonId = state.analysis.personId || state.selectedPerson || (relevantPeople[0] && relevantPeople[0].id) || '';
+    var currentAccountId = state.analysis.accountId || state.selectedAccount || (relevantAccounts[0] && relevantAccounts[0].id) || '';
+    var environmentOptions = '<option value="all"' + (environmentId === 'all' ? ' selected' : '') + '>Todos los ambientes</option>' + state.environments.map(function (item) {
+      return '<option value="' + escapeValue(item.id) + '"' + (environmentId === item.id ? ' selected' : '') + '>' + escapeHtml(item.name) + '</option>';
+    }).join('');
+    var personOptions = relevantPeople.map(function (person) {
+      return '<option value="' + escapeValue(person.id) + '"' + (currentPersonId === person.id ? ' selected' : '') + '>' + escapeHtml(person.name) + '</option>';
+    }).join('');
+    var accountOptions = relevantAccounts.map(function (account) {
+      return '<option value="' + escapeValue(account.id) + '"' + (currentAccountId === account.id ? ' selected' : '') + '>' + escapeHtml(account.nickname) + '</option>';
+    }).join('');
+    var categoryValues = Array.from(new Set(state.transactions.filter(function (transaction) {
+      return analysisTransactionRelevant(transaction, new Set(relevantAccounts.map(function (account) { return account.id; })));
+    }).map(function (transaction) { return transaction.category || 'Sin categoría'; }))).sort();
+    var categoryOptions = '<option value="all">Todas</option>' + categoryValues.map(function (category) {
+      return '<option value="' + escapeValue(category) + '"' + (state.analysis.category === category ? ' selected' : '') + '>' + escapeHtml(category) + '</option>';
+    }).join('');
+    var saved = state.savedViews.map(function (item) {
+      return '<span class="saved-view-wrap"><button class="saved-view" type="button" data-apply-view="' + escapeValue(item.id) + '">' + escapeHtml(item.name) + '</button><button class="saved-view-delete" type="button" data-delete-view="' + escapeValue(item.id) + '" aria-label="Eliminar vista ' + escapeValue(item.name) + '">×</button></span>';
+    }).join('');
+    var periodButtons = [
+      ['current-month', 'Mes actual'],
+      ['previous-month', 'Mes pasado'],
+      ['quarter', 'Trimestre'],
+      ['semester', 'Semestre'],
+      ['year', 'Año'],
+      ['custom', 'Personalizado']
+    ].map(function (item) {
+      return '<button type="button" data-analysis-period="' + item[0] + '" class="' + (state.analysis.period === item[0] ? 'active' : '') + '" aria-pressed="' + (state.analysis.period === item[0]) + '">' + item[1] + '</button>';
+    }).join('');
+    var customFields = state.analysis.period === 'custom'
+      ? '<div class="filter"><label for="analysis-from">Desde</label><input id="analysis-from" type="date" value="' + escapeValue(state.analysis.customFrom || todayInputValue()) + '"></div><div class="filter"><label for="analysis-to">Hasta</label><input id="analysis-to" type="date" value="' + escapeValue(state.analysis.customTo || todayInputValue()) + '"></div>'
+      : '';
+    var filtersActive = state.analysis.category !== 'all' || state.analysis.kind !== 'all' || state.analysis.scope !== 'environment' || environmentId === 'all';
+    var selectedChips = '';
+    if (state.analysis.selectedGroup) { selectedChips += '<button class="filter-chip" type="button" data-action="clear-analysis-group">Grupo: ' + escapeHtml(state.analysis.selectedGroup) + ' ×</button>'; }
+    if (state.analysis.heatmapFrom) { selectedChips += '<button class="filter-chip" type="button" data-action="clear-analysis-date">Fecha: ' + escapeHtml(state.analysis.heatmapFrom) + (state.analysis.heatmapTo !== state.analysis.heatmapFrom ? ' — ' + escapeHtml(state.analysis.heatmapTo) : '') + ' ×</button>'; }
+
+    var topCategory = expenseBreakdown[0];
+    var expenseCount = transactions.filter(function (transaction) { return finance.scopedEffect(transaction, accountIds).expense > 0; }).length;
+    var largestExpense = transactions.reduce(function (largest, transaction) {
+      var amount = finance.scopedEffect(transaction, accountIds).expense;
+      return amount > (largest ? largest.amount : 0) ? { transaction: transaction, amount: amount } : largest;
+    }, null);
+    var insightCards = [
+      '<article class="insight-card"><span class="insight-icon">01</span><div><span class="overline">Concentración</span><strong>' + (topCategory ? escapeHtml(topCategory.label) : 'Sin gastos todavía') + '</strong><p>' + (topCategory && summary.expense ? (topCategory.value / summary.expense * 100).toLocaleString('es-ES', { maximumFractionDigits: 0 }) + '% del gasto visible' : 'Registra movimientos para descubrir patrones.') + '</p></div></article>',
+      '<article class="insight-card"><span class="insight-icon">02</span><div><span class="overline">Movimiento mayor</span><strong>' + (largestExpense ? money(largestExpense.amount) : 'Sin datos') + '</strong><p>' + (largestExpense ? escapeHtml(largestExpense.transaction.category || 'Sin categoría') + ' · ' + escapeHtml(largestExpense.transaction.date) : 'No hay egresos en el periodo.') + '</p></div></article>',
+      '<article class="insight-card ' + (anomalies.length ? 'attention' : '') + '"><span class="insight-icon">03</span><div><span class="overline">Gastos inusuales</span><strong>' + (anomalies.length ? anomalies.length + ' detectado(s)' : 'Sin alertas') + '</strong><p>' + (expenseCount < 4 ? 'Se necesitan al menos cuatro gastos para comparar.' : anomalies.length ? 'Superan claramente tu patrón habitual.' : 'Los importes siguen tu rango habitual.') + '</p></div></article>',
+      '<article class="insight-card"><span class="insight-icon">04</span><div><span class="overline">Transferencias internas</span><strong>' + money(transferSummary.internal) + '</strong><p>No alteran ingresos, gastos ni el flujo neto.</p></div></article>'
+    ].join('');
+    var heatmapCells = heatmap.cells.map(function (cell) {
+      var selected = state.analysis.heatmapFrom === cell.from && state.analysis.heatmapTo === cell.to;
+      var description = cell.label + ': ' + money(cell.value) + ' en gastos';
+      return '<button type="button" class="heatmap-cell level-' + cell.level + (selected ? ' active' : '') + '" data-heatmap-from="' + cell.from + '" data-heatmap-to="' + cell.to + '" title="' + escapeValue(description) + '" aria-label="' + escapeValue(description) + '"></button>';
+    }).join('');
+    var budgetContent = budgets.length ? budgets.map(function (item) {
+      return '<article class="budget-row"><div><strong>' + escapeHtml(item.budget.category) + '</strong><small>' + money(item.spent) + ' de ' + money(item.limit) + '</small></div><div class="budget-progress ' + (item.percent > 100 ? 'over' : '') + '"><span style="width:' + Math.min(100, item.percent) + '%"></span></div><strong class="' + (item.percent > 100 ? 'negative-text' : '') + '">' + item.percent + '%</strong><button class="edit-transaction" type="button" data-edit-budget="' + escapeValue(item.budget.id) + '">Editar</button></article>';
+    }).join('') : '<div class="analysis-empty-compact"><strong>Sin presupuestos todavía</strong><p>Define límites por categoría para seguir el avance desde este panel.</p><button class="ghost" type="button" data-action="add-budget">Crear presupuesto</button></div>';
+    var breakdownTotal = breakdown.reduce(function (total, item) { return total + Math.abs(item.value); }, 0);
+    var breakdownRows = breakdown.slice(0, 8).map(function (item) {
+      var share = breakdownTotal ? Math.abs(item.value) / breakdownTotal * 100 : 0;
+      return '<button class="breakdown-row' + (state.analysis.selectedGroup === item.label ? ' active' : '') + '" type="button" data-analysis-group="' + escapeValue(item.label) + '"><span><strong>' + escapeHtml(item.label) + '</strong><small>' + share.toLocaleString('es-ES', { maximumFractionDigits: 0 }) + '% del total visualizado</small></span><b>' + money(item.value) + '</b></button>';
+    }).join('') || '<div class="analysis-empty-compact"><strong>Sin composición disponible</strong><p>Ajusta el periodo o los filtros para ver un desglose.</p></div>';
+    var detailRows = rows.slice(0, 60).map(function (transaction) {
+      var value = analysisMetricValue(transaction, accountIds, state.analysis.metric);
+      var source = state.accounts.find(function (account) { return account.id === transaction.accountId; });
+      var sign = state.analysis.metric === 'expense' ? '−' : state.analysis.metric === 'income' ? '+' : value > 0 && state.analysis.metric === 'net' ? '+' : '';
+      var typeLabel = transaction.type === 'income' ? 'Ingreso' : transaction.type === 'expense' ? 'Gasto' : 'Transferencia';
+      return '<article class="analysis-detail-row"><span class="movement-type ' + transaction.type + '">' + typeLabel + '</span><div><strong>' + escapeHtml(transaction.category || typeLabel) + '</strong><small>' + escapeHtml(transaction.subcategory || transaction.beneficiary || (source && source.nickname) || labelFor(transaction.payment)) + '</small></div><time datetime="' + escapeValue(transaction.date) + '">' + escapeHtml(new Date(transaction.date + 'T12:00:00').toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' }).replace('.', '')) + '</time><strong class="' + (sign === '−' || value < 0 ? 'negative-text' : '') + '">' + sign + money(Math.abs(value)) + '</strong><button class="edit-transaction" type="button" data-edit-transaction="' + escapeValue(transaction.id) + '">Editar</button></article>';
+    }).join('') || '<div class="analysis-empty-compact"><strong>No hay movimientos para esta lectura</strong><p>Prueba otro periodo, categoría o alcance.</p></div>';
+    var activeMetricDescription = state.analysis.metric === 'balance'
+      ? 'El saldo usa todo el historial del alcance para conservar una línea real.'
+      : analysisMetricLabel(state.analysis.metric) + ' por ' + (state.analysis.interval === 'auto' ? 'intervalo recomendado' : state.analysis.interval) + '. Haz clic en un punto para abrir su detalle.';
+
+    app.innerHTML = header('ANÁLISIS') +
+      '<section class="view analysis-view" aria-live="polite">' +
+        '<p class="breadcrumb"><button data-view="environments">Ambientes</button><span class="breadcrumb-separator">/</span><strong>' + escapeHtml(scopeLabel) + ' · Análisis</strong></p>' +
+        '<div class="analysis-hero">' +
+          '<div class="heading-copy"><span class="eyebrow">Centro de decisiones</span><h1>Tu historia financiera, explicada</h1><p class="lead">Comprende la evolución, descubre qué concentra tus gastos y abre cualquier dato hasta llegar al movimiento original.</p></div>' +
+          '<div class="heading-actions"><button class="ghost" type="button" data-action="export-analysis-csv">Exportar CSV</button><button class="ghost" type="button" data-action="export-analysis-pdf">Descargar PDF</button><button class="action" type="button" data-action="save-analysis-view">Guardar vista</button></div>' +
+        '</div>' +
+        '<section class="analysis-period-bar" aria-label="Periodo del análisis"><div><strong>' + analysisPeriodLabel() + '</strong><span>' + escapeHtml(analysisRangeLabel(range)) + '</span></div><div class="period-switch">' + periodButtons + '</div></section>' +
+        '<div class="saved-views">' + (saved ? '<span class="saved-label">Vistas guardadas</span>' + saved : '') + selectedChips + '</div>' +
+        '<details class="analysis-filter-panel"' + (filtersActive || state.analysis.period === 'custom' ? ' open' : '') + '><summary><span><strong>Ajustar lectura</strong><small>Ambiente, alcance, categoría, tipo y visualización</small></span><span class="filter-count">' + (filtersActive ? 'Filtros activos' : 'Vista general') + '</span></summary><div class="analysis-filters">' +
+          customFields +
+          '<div class="filter"><label for="analysis-environment">Ambiente</label><select id="analysis-environment">' + environmentOptions + '</select></div>' +
+          '<div class="filter"><label for="analysis-scope">Alcance</label><select id="analysis-scope"><option value="environment"' + (state.analysis.scope === 'environment' ? ' selected' : '') + '>Ambiente completo</option><option value="person"' + (state.analysis.scope === 'person' ? ' selected' : '') + '>Una persona</option><option value="account"' + (state.analysis.scope === 'account' ? ' selected' : '') + '>Una cuenta</option></select></div>' +
+          (state.analysis.scope === 'person' ? '<div class="filter"><label for="analysis-person">Persona</label><select id="analysis-person">' + personOptions + '</select></div>' : '') +
+          (state.analysis.scope === 'account' ? '<div class="filter"><label for="analysis-account">Cuenta</label><select id="analysis-account">' + accountOptions + '</select></div>' : '') +
+          '<div class="filter"><label for="analysis-category">Categoría</label><select id="analysis-category">' + categoryOptions + '</select></div>' +
+          '<div class="filter"><label for="analysis-kind">Tipo</label><select id="analysis-kind"><option value="all"' + (state.analysis.kind === 'all' ? ' selected' : '') + '>Todos</option><option value="income"' + (state.analysis.kind === 'income' ? ' selected' : '') + '>Ingresos</option><option value="expense"' + (state.analysis.kind === 'expense' ? ' selected' : '') + '>Gastos</option><option value="transfer"' + (state.analysis.kind === 'transfer' ? ' selected' : '') + '>Transferencias</option></select></div>' +
+          '<div class="filter"><label for="analysis-metric">Métrica principal</label><select id="analysis-metric"><option value="expense"' + (state.analysis.metric === 'expense' ? ' selected' : '') + '>Gastos</option><option value="income"' + (state.analysis.metric === 'income' ? ' selected' : '') + '>Ingresos</option><option value="net"' + (state.analysis.metric === 'net' ? ' selected' : '') + '>Flujo neto</option><option value="balance"' + (state.analysis.metric === 'balance' ? ' selected' : '') + '>Saldo histórico</option><option value="transfers"' + (state.analysis.metric === 'transfers' ? ' selected' : '') + '>Volumen transferido</option></select></div>' +
+          '<div class="filter"><label for="analysis-grouping">Desglosar por</label><select id="analysis-grouping"><option value="category"' + (state.analysis.group === 'category' ? ' selected' : '') + '>Categoría</option><option value="account"' + (state.analysis.group === 'account' ? ' selected' : '') + '>Cuenta</option><option value="person"' + (state.analysis.group === 'person' ? ' selected' : '') + '>Persona</option><option value="environment"' + (state.analysis.group === 'environment' ? ' selected' : '') + '>Ambiente</option><option value="beneficiary"' + (state.analysis.group === 'beneficiary' ? ' selected' : '') + '>Beneficiario</option><option value="payment"' + (state.analysis.group === 'payment' ? ' selected' : '') + '>Forma de pago</option></select></div>' +
+          '<div class="filter"><label for="analysis-interval">Intervalo</label><select id="analysis-interval"><option value="auto"' + (state.analysis.interval === 'auto' ? ' selected' : '') + '>Recomendado</option><option value="day"' + (state.analysis.interval === 'day' ? ' selected' : '') + '>Día</option><option value="week"' + (state.analysis.interval === 'week' ? ' selected' : '') + '>Semana</option><option value="month"' + (state.analysis.interval === 'month' ? ' selected' : '') + '>Mes</option><option value="quarter"' + (state.analysis.interval === 'quarter' ? ' selected' : '') + '>Trimestre</option></select></div>' +
+          '<label class="analysis-compare"><input id="analysis-compare" type="checkbox"' + (state.analysis.compare ? ' checked' : '') + '><span><strong>Comparar periodo</strong><small>Superpone el intervalo anterior equivalente.</small></span></label>' +
+        '</div></details>' +
+        (!accounts.length ? '<div class="empty-state"><div class="empty-mark">05</div><h2>No hay cuentas en este alcance</h2><p>Selecciona otro ambiente o crea una cuenta para comenzar a construir tu histórico.</p><button class="action" type="button" data-view="accounts">Ir a cuentas</button></div>' :
+        '<section class="analysis-kpis" aria-label="Resumen financiero">' +
+          '<article class="analysis-kpi income"><div><span class="stat-label">Ingresos</span>' + analysisDelta(summary.income, prior.income, false) + '</div><strong>' + money(summary.income) + '</strong><p>' + summary.count + ' movimientos con efecto en el alcance</p></article>' +
+          '<article class="analysis-kpi expense"><div><span class="stat-label">Gastos</span>' + analysisDelta(summary.expense, prior.expense, true) + '</div><strong>' + money(summary.expense) + '</strong><p>' + (summary.income ? (summary.expense / summary.income * 100).toLocaleString('es-ES', { maximumFractionDigits: 0 }) + '% de los ingresos' : 'Sin ingresos comparables') + '</p></article>' +
+          '<article class="analysis-kpi net"><div><span class="stat-label">Flujo neto</span>' + analysisDelta(summary.net, prior.net, false) + '</div><strong>' + (summary.net >= 0 ? '+' : '') + money(summary.net) + '</strong><p>' + (savingsRate >= 0 ? savingsRate.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + '% de capacidad de ahorro' : 'El gasto supera los ingresos') + '</p></article>' +
+          '<article class="analysis-kpi transfers"><div><span class="stat-label">Transferencias</span>' + analysisDelta(transferSummary.total, priorTransfers.total, false) + '</div><strong>' + money(transferSummary.total) + '</strong><p>' + money(transferSummary.internal) + ' fueron internas y neutrales</p></article>' +
+        '</section>' +
+        '<div class="analysis-primary-grid">' +
+          '<section class="analysis-card analysis-trend-card"><div class="analysis-card-heading"><div><span class="overline">Evolución</span><h2>' + analysisMetricLabel(state.analysis.metric) + ' en el tiempo</h2><p>' + escapeHtml(activeMetricDescription) + '</p></div><div class="chart-type-switch" aria-label="Tipo de gráfico"><button type="button" data-analysis-chart="line" class="' + (state.analysis.chart === 'line' ? 'active' : '') + '" aria-pressed="' + (state.analysis.chart === 'line') + '">Línea</button><button type="button" data-analysis-chart="bar" class="' + (state.analysis.chart === 'bar' ? 'active' : '') + '" aria-pressed="' + (state.analysis.chart === 'bar') + '">Barras</button><button type="button" data-analysis-chart="area" class="' + (state.analysis.chart === 'area' ? 'active' : '') + '" aria-pressed="' + (state.analysis.chart === 'area') + '">Área</button></div></div><div class="chart-stage chart-stage-large"><canvas id="analysis-trend-chart" role="img" aria-label="Evolución de ' + escapeValue(analysisMetricLabel(state.analysis.metric).toLowerCase()) + '" aria-describedby="analysis-chart-description"></canvas></div><p class="chart-a11y-copy" id="analysis-chart-description">' + escapeHtml(analysisMetricLabel(state.analysis.metric)) + ': ' + money(analysisSeries(accountIds, range, transactions, state.analysis.metric).reduce(function (total, item) { return state.analysis.metric === 'balance' ? item.value : total + item.value; }, 0)) + ' en ' + analysisPeriodLabel().toLowerCase() + '.</p></section>' +
+          '<section class="analysis-card analysis-composition-card"><div class="analysis-card-heading"><div><span class="overline">Composición</span><h2>Desglose por ' + escapeHtml(analysisGroupName(state.analysis.group)) + '</h2><p>Selecciona un grupo para abrir sus movimientos.</p></div><div class="chart-type-switch compact"><button type="button" data-composition-chart="doughnut" class="' + (state.analysis.compositionChart !== 'bar' ? 'active' : '') + '" aria-pressed="' + (state.analysis.compositionChart !== 'bar') + '">Dona</button><button type="button" data-composition-chart="bar" class="' + (state.analysis.compositionChart === 'bar' ? 'active' : '') + '" aria-pressed="' + (state.analysis.compositionChart === 'bar') + '">Barras</button></div></div><div class="composition-chart-stage"><canvas id="analysis-composition-chart" role="img" aria-label="Composición de ' + escapeValue(analysisMetricLabel(state.analysis.metric).toLowerCase()) + '"></canvas></div><div class="breakdown-list">' + breakdownRows + '</div></section>' +
+        '</div>' +
+        '<section class="analysis-card"><div class="analysis-card-heading"><div><span class="overline">Lecturas automáticas</span><h2>Lo que merece tu atención</h2><p>Señales calculadas sobre la combinación actual de filtros.</p></div></div><div class="insight-grid">' + insightCards + '</div></section>' +
+        '<div class="analysis-secondary-grid"><section class="analysis-card"><div class="analysis-card-heading"><div><span class="overline">Ritmo de gasto</span><h2>Mapa de intensidad</h2><p>' + (heatmap.interval === 'week' ? 'Cada celda representa una semana.' : 'Cada celda representa un día.') + ' Cuanto más intensa, mayor fue el gasto.</p></div><span class="heatmap-legend"><i class="level-0"></i><i class="level-1"></i><i class="level-2"></i><i class="level-3"></i><i class="level-4"></i></span></div><div class="analysis-heatmap">' + heatmapCells + '</div></section><section class="analysis-card"><div class="analysis-card-heading"><div><span class="overline">Control</span><h2>Presupuestos</h2><p>El límite se adapta a los meses o años incluidos.</p></div><button class="ghost" type="button" data-action="add-budget">+ Definir</button></div><div class="budget-list">' + budgetContent + '</div></section></div>' +
+        '<section class="analysis-card analysis-detail-card"><div class="analysis-card-heading"><div><span class="overline">Detalle auditable</span><h2>Movimientos detrás de la lectura</h2><p>' + rows.length + ' resultado(s). Edita cualquier registro sin salir del análisis.</p></div>' + (selectedChips ? '<div class="detail-active-filters">' + selectedChips + '</div>' : '') + '</div><div class="analysis-detail">' + detailRows + '</div></section>') +
+      '</section>' + closeApp();
+
+    if (accounts.length) {
+      window.requestAnimationFrame(function () { renderAnalysisCharts(accountIds, range, priorRange, breakdown, transactions, priorTransactions); });
+    }
+  }
   function openSavedViewModal() {
     modal('Guardar vista de análisis', '<div class="fields"><div class="field full"><label for="saved-view-name">Nombre</label><input id="saved-view-name" required maxlength="80" placeholder="Ej. Gastos trimestrales por categoría"></div></div>', function (form) { form.addEventListener('submit', function (event) { event.preventDefault(); state.savedViews.push({ id: id('view'), name: form.querySelector('#saved-view-name').value.trim(), config: Object.assign({}, state.analysis), createdAt: Date.now() }); save(); closeModal(); renderAnalysis(); }); });
   }
@@ -1165,7 +1559,7 @@
   }
 
   document.addEventListener('click', function (event) {
-    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-apply-schedule], [data-skip-schedule], [data-toggle-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-apply-view], [data-analysis-group], [data-edit-budget], [data-theme]');
+    var target = event.target.closest('[data-action], [data-view], [data-open-environment], [data-open-person], [data-open-account], [data-edit-environment], [data-edit-person], [data-edit-account], [data-edit-transaction], [data-edit-schedule], [data-apply-schedule], [data-skip-schedule], [data-toggle-schedule], [data-delete-environment], [data-delete-person], [data-delete-account], [data-delete-transaction], [data-delete-schedule], [data-delete-view], [data-apply-view], [data-analysis-group], [data-analysis-period], [data-analysis-chart], [data-composition-chart], [data-heatmap-from], [data-edit-budget], [data-theme]');
     var openMenu = document.getElementById('account-menu');
     if (!target) {
       if (openMenu) { openMenu.classList.remove('open'); }
@@ -1183,7 +1577,18 @@
     if (target.dataset.editSchedule) { openScheduledModal(state.scheduledTransactions.find(function (item) { return item.id === target.dataset.editSchedule; })); return; }
     if (target.dataset.editBudget) { openBudgetModal(state.budgets.find(function (item) { return item.id === target.dataset.editBudget; })); return; }
     if (target.dataset.applyView) { var savedView = state.savedViews.find(function (item) { return item.id === target.dataset.applyView; }); if (savedView) { state.analysis = Object.assign({}, state.analysis, savedView.config, { selectedGroup: '' }); save(); renderAnalysis(); } return; }
+    if (target.dataset.deleteView) { confirmDelete('esta vista guardada', function () { state.savedViews = state.savedViews.filter(function (item) { return item.id !== target.dataset.deleteView; }); save(); renderAnalysis(); }); return; }
     if (target.dataset.analysisGroup) { state.analysis.selectedGroup = state.analysis.selectedGroup === target.dataset.analysisGroup ? '' : target.dataset.analysisGroup; save(); renderAnalysis(); return; }
+    if (target.dataset.analysisPeriod) { state.analysis.period = target.dataset.analysisPeriod; state.analysis.selectedGroup = ''; state.analysis.heatmapFrom = ''; state.analysis.heatmapTo = ''; save(); renderAnalysis(); return; }
+    if (target.dataset.analysisChart) { state.analysis.chart = target.dataset.analysisChart; save(); renderAnalysis(); return; }
+    if (target.dataset.compositionChart) { state.analysis.compositionChart = target.dataset.compositionChart; save(); renderAnalysis(); return; }
+    if (target.dataset.heatmapFrom) {
+      state.analysis.heatmapFrom = target.dataset.heatmapFrom;
+      state.analysis.heatmapTo = target.dataset.heatmapTo;
+      save();
+      renderAnalysis();
+      return;
+    }
     if (target.dataset.applySchedule) { applyScheduled(target.dataset.applySchedule); return; }
     if (target.dataset.skipSchedule) { skipScheduled(target.dataset.skipSchedule); return; }
     if (target.dataset.toggleSchedule) { toggleScheduled(target.dataset.toggleSchedule); return; }
@@ -1225,6 +1630,7 @@
     if (action === 'export-analysis-csv') { exportAnalysisCsv(); }
     if (action === 'export-analysis-pdf') { exportAnalysisPdf(); }
     if (action === 'clear-analysis-group') { state.analysis.selectedGroup = ''; save(); renderAnalysis(); }
+    if (action === 'clear-analysis-date') { state.analysis.heatmapFrom = ''; state.analysis.heatmapTo = ''; save(); renderAnalysis(); }
   });
   document.addEventListener('submit', function (event) {
     if (event.target.id !== 'login-form') { return; }
@@ -1258,9 +1664,12 @@
     }
     var analysisControls = {
       'analysis-period': 'period',
+      'analysis-environment': 'environmentId',
       'analysis-scope': 'scope',
       'analysis-person': 'personId',
       'analysis-account': 'accountId',
+      'analysis-category': 'category',
+      'analysis-kind': 'kind',
       'analysis-metric': 'metric',
       'analysis-grouping': 'group',
       'analysis-interval': 'interval',
@@ -1268,7 +1677,16 @@
       'analysis-from': 'customFrom',
       'analysis-to': 'customTo'
     };
-    if (analysisControls[event.target.id]) { state.analysis[analysisControls[event.target.id]] = event.target.value; state.analysis.selectedGroup = ''; save(); renderAnalysis(); }
+    if (analysisControls[event.target.id]) {
+      state.analysis[analysisControls[event.target.id]] = event.target.value;
+      if (event.target.id === 'analysis-environment') { state.analysis.personId = ''; state.analysis.accountId = ''; }
+      state.analysis.selectedGroup = '';
+      state.analysis.heatmapFrom = '';
+      state.analysis.heatmapTo = '';
+      save();
+      renderAnalysis();
+    }
+    if (event.target.id === 'analysis-compare') { state.analysis.compare = event.target.checked; save(); renderAnalysis(); }
   });
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') { return; }

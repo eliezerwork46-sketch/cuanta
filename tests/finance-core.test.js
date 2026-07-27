@@ -61,3 +61,42 @@ test('el movimiento aparece con signo opuesto en origen y destino', () => {
   assert.equal(finance.accountEvents('a', [transaction])[0].balance, -250);
   assert.equal(finance.accountEvents('b', [transaction])[0].balance, 250);
 });
+
+test('la serie temporal conserva intervalos vacios y separa transferencias internas', () => {
+  const range = {
+    from: new Date('2026-07-01T00:00:00').getTime(),
+    to: new Date('2026-07-03T23:59:59').getTime()
+  };
+  const transactions = [
+    { type: 'income', accountId: 'a', amount: 500, date: '2026-07-01' },
+    { type: 'transfer', accountId: 'a', destinationId: 'b', amount: 120, date: '2026-07-03' }
+  ];
+  const timeline = finance.buildTimeline(transactions, new Set(['a', 'b']), range, 'day');
+
+  assert.equal(timeline.length, 3);
+  assert.equal(timeline[1].count, 0);
+  assert.equal(timeline[2].transferInternal, 120);
+  assert.equal(timeline[2].net, 0);
+});
+
+test('detecta gastos claramente atipicos sin marcar la actividad normal', () => {
+  const range = { from: 0, to: 10 };
+  const transactions = [20, 22, 25, 24, 240].map((amount, index) => ({
+    id: 'expense-' + index,
+    type: 'expense',
+    accountId: 'a',
+    amount,
+    occurredAt: index + 1
+  }));
+  const anomalies = finance.detectExpenseAnomalies(transactions, new Set(['a']), range);
+
+  assert.equal(anomalies.length, 1);
+  assert.equal(anomalies[0].transaction.id, 'expense-4');
+});
+
+test('normaliza un periodo personalizado escrito en orden inverso', () => {
+  const range = finance.periodRange('custom', new Date('2026-07-27'), '2026-07-20', '2026-07-10');
+
+  assert.equal(new Date(range.from).getDate(), 10);
+  assert.equal(new Date(range.to).getDate(), 20);
+});
